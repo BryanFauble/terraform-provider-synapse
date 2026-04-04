@@ -45,6 +45,21 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &e)
 }
 
+// ForbiddenError is returned when the Synapse API responds with 403.
+type ForbiddenError struct {
+	Reason string
+}
+
+func (e *ForbiddenError) Error() string {
+	return fmt.Sprintf("synapse forbidden: %s", e.Reason)
+}
+
+// IsForbidden reports whether err is a ForbiddenError.
+func IsForbidden(err error) bool {
+	var e *ForbiddenError
+	return errors.As(err, &e)
+}
+
 // do executes an HTTP request against the Synapse API.
 // body is JSON-marshaled if non-nil; out is JSON-unmarshaled from the response if non-nil.
 func (c *Client) do(ctx context.Context, method, path string, body, out interface{}) error {
@@ -75,6 +90,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, out interfac
 
 	if resp.StatusCode == http.StatusNotFound {
 		return &NotFoundError{}
+	}
+
+	if resp.StatusCode == http.StatusForbidden {
+		var apiErr struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&apiErr)
+		return &ForbiddenError{Reason: apiErr.Reason}
 	}
 
 	if resp.StatusCode >= 400 {

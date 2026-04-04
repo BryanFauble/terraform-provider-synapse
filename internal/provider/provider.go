@@ -76,11 +76,15 @@ func (p *SynapseProvider) Configure(ctx context.Context, req provider.ConfigureR
 func (p *SynapseProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewProjectResource,
+		NewFolderResource,
+		NewACLResource,
 	}
 }
 
 func (p *SynapseProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{}
+	return []func() datasource.DataSource{
+		NewUserProfileDataSource,
+	}
 }
 
 func (p *SynapseProvider) Functions(ctx context.Context) []func() function.Function {

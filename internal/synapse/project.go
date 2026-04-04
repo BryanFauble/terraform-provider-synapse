@@ -15,6 +15,7 @@ type Project struct {
 	ID           string `json:"id,omitempty"`
 	Name         string `json:"name"`
 	Description  string `json:"description,omitempty"`
+	ParentID     string `json:"parentId,omitempty"`
 	Etag         string `json:"etag,omitempty"`
 	CreatedOn    string `json:"createdOn,omitempty"`
 	ModifiedOn   string `json:"modifiedOn,omitempty"`
@@ -47,16 +48,19 @@ func (c *Client) GetProject(ctx context.Context, id string) (*Project, error) {
 }
 
 // UpdateProject updates a Synapse project. etag is required for optimistic concurrency.
+// It fetches the current entity first to preserve server-managed fields (e.g. parentId)
+// that the Synapse API requires to be present in PUT requests.
 func (c *Client) UpdateProject(ctx context.Context, id, etag, name, description string) (*Project, error) {
-	body := &Project{
-		ID:           id,
-		ConcreteType: projectConcreteType,
-		Name:         name,
-		Description:  description,
-		Etag:         etag,
+	current, err := c.GetProject(ctx, id)
+	if err != nil {
+		return nil, err
 	}
+	current.Name = name
+	current.Description = description
+	current.Etag = etag
+
 	var result Project
-	if err := c.do(ctx, http.MethodPut, "/entity/"+id, body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, "/entity/"+id, current, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
