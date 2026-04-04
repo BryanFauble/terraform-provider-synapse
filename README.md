@@ -1,64 +1,102 @@
-# Terraform Provider Scaffolding (Terraform Plugin Framework)
+# Terraform Provider for Synapse.org
 
-_This template repository is built on the [Terraform Plugin Framework](https://github.com/hashicorp/terraform-plugin-framework). The template repository built on the [Terraform Plugin SDK](https://github.com/hashicorp/terraform-plugin-sdk) can be found at [terraform-provider-scaffolding](https://github.com/hashicorp/terraform-provider-scaffolding). See [Which SDK Should I Use?](https://developer.hashicorp.com/terraform/plugin/framework-benefits) in the Terraform documentation for additional information._
+A [Terraform](https://www.terraform.io) provider for managing [Synapse.org](https://www.synapse.org) resources as infrastructure as code.
 
-This repository is a *template* for a [Terraform](https://www.terraform.io) provider. It is intended as a starting point for creating Terraform providers, containing:
-
-- A resource and a data source (`internal/provider/`),
-- Examples (`examples/`) and generated documentation (`docs/`),
-- Miscellaneous meta files.
-
-These files contain boilerplate code that you will need to edit to create your own Terraform provider. Tutorials for creating Terraform providers can be found on the [HashiCorp Developer](https://developer.hashicorp.com/terraform/tutorials/providers-plugin-framework) platform. _Terraform Plugin Framework specific guides are titled accordingly._
-
-Please see the [GitHub template repository documentation](https://help.github.com/en/github/creating-cloning-and-archiving-repositories/creating-a-repository-from-a-template) for how to create a new repository from this template on GitHub.
-
-Once you've written your provider, you'll want to [publish it on the Terraform Registry](https://developer.hashicorp.com/terraform/registry/providers/publishing) so that others can use it.
+Synapse is a collaborative data platform for biomedical research, maintained by [Sage Bionetworks](https://sagebionetworks.org). This provider lets you manage Synapse projects, folders, teams, and permissions declaratively.
 
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0
-- [Go](https://golang.org/doc/install) >= 1.24
+- [Go](https://golang.org/doc/install) >= 1.24 (for development)
+- A [Synapse personal access token](https://www.synapse.org/#!PersonalAccessTokens:)
+
+## Authentication
+
+Set your Synapse personal access token via environment variable (recommended):
+
+```shell
+export SYNAPSE_AUTH_TOKEN="your-token-here"
+```
+
+Or configure it directly in the provider block (use a variable, never hardcode):
+
+```hcl
+provider "synapse" {
+  auth_token = var.synapse_auth_token
+}
+```
+
+## Usage
+
+```hcl
+terraform {
+  required_providers {
+    synapse = {
+      source = "Sage-Bionetworks/synapse"
+    }
+  }
+}
+
+provider "synapse" {}
+
+resource "synapse_project" "my_project" {
+  name        = "My Research Project"
+  description = "Managed by Terraform"
+}
+
+output "project_id" {
+  value = synapse_project.my_project.id
+}
+```
+
+## Resources
+
+| Resource | Description |
+|---|---|
+| `synapse_project` | A Synapse Project (top-level container) |
 
 ## Building the Provider
 
-1. Clone the repository
-1. Enter the repository directory
-1. Build the provider using the Go `install` command:
-
 ```shell
+git clone https://github.com/Sage-Bionetworks/terraform-provider-synapse
+cd terraform-provider-synapse
 go install
 ```
 
-## Adding Dependencies
+## Running Acceptance Tests
 
-This provider uses [Go modules](https://github.com/golang/go/wiki/Modules).
-Please see the Go documentation for the most up to date information about using Go modules.
+Acceptance tests create real resources in Synapse and require a valid auth token:
 
-To add a new dependency `github.com/author/dependency` to your Terraform provider:
+```shell
+export SYNAPSE_AUTH_TOKEN="your-token-here"
+make testacc
+```
+
+Or run a specific test:
+
+```shell
+TF_ACC=1 go test ./internal/provider/ -run TestAccProjectResource -v
+```
+
+## Development
+
+To add a new dependency:
 
 ```shell
 go get github.com/author/dependency
 go mod tidy
 ```
 
-Then commit the changes to `go.mod` and `go.sum`.
-
-## Using the Provider
-
-Fill this in for each provider
-
-## Developing the Provider
-
-If you wish to work on the provider, you'll first need [Go](http://www.golang.org) installed on your machine (see [Requirements](#requirements) above).
-
-To compile the provider, run `go install`. This will build the provider and put the provider binary in the `$GOPATH/bin` directory.
-
-To generate or update documentation, run `make generate`.
-
-In order to run the full suite of Acceptance tests, run `make testacc`.
-
-*Note:* Acceptance tests create real resources, and often cost money to run.
+To regenerate documentation:
 
 ```shell
-make testacc
+make generate
+```
+
+## Importing Existing Resources
+
+Resources created outside Terraform can be imported using their Synapse ID:
+
+```shell
+terraform import synapse_project.example syn12345678
 ```
