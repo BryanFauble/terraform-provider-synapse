@@ -75,6 +75,7 @@ func (p *SynapseProvider) Resources(ctx context.Context) []func() resource.Resou
 	return []func() resource.Resource{
 		NewProjectResource,
 		NewFolderResource,
+		NewTeamResource,
 		NewACLResource,
 	}
 }
