@@ -2,12 +2,18 @@
 
 A [Terraform](https://www.terraform.io) and [OpenTofu](https://opentofu.org) provider for managing [Synapse.org](https://www.synapse.org) resources as infrastructure as code.
 
+> [!WARNING]
+> This provider is a beta version. Resources, attributes and defaults may change at any time, but releases will follow semantic versioning guidelines. Use at your own risk.
+
+> [!CAUTION]
+> This project is completely AI vibe coded. Read what `terraform plan` says it will change before you `terraform apply`, and try new configurations against Synapse staging (`staging = true` or `SYNAPSE_STAGING=1`) first.
+
 Synapse is a collaborative data platform for biomedical research, maintained by [Sage Bionetworks](https://sagebionetworks.org). This provider manages Synapse teams, projects, folders, permissions, JSON schemas and metadata curation tasks declaratively. It covers everything [synapseformation](https://github.com/Sage-Bionetworks/synapseformation) manages, on the Terraform engine instead of Pulumi, so it works with the rest of the Terraform and OpenTofu ecosystem (backends, modules, CI tooling).
 
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.3, or [OpenTofu](https://opentofu.org/docs/intro/install/)
-- [Go](https://golang.org/doc/install) >= 1.24 (for development)
+- [Go](https://golang.org/doc/install) >= 1.25.8 (for development)
 - A [Synapse personal access token](https://www.synapse.org/#!PersonalAccessTokens:)
 
 ## Authentication
