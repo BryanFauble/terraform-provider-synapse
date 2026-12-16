@@ -1,4 +1,3 @@
-
 package provider
 
 import (
@@ -6,10 +5,12 @@ import (
 	"fmt"
 
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -57,12 +58,9 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"description": schema.StringAttribute{
-				MarkdownDescription: "Description of the project.",
+				MarkdownDescription: "Description of the project. Removing it clears the description in Synapse.",
 				Optional:            true,
-				Computed:            true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
+				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"etag": schema.StringAttribute{
 				MarkdownDescription: "Entity tag used for optimistic concurrency control.",
@@ -209,7 +207,7 @@ func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportSt
 func projectToState(p *synapse.Project, m *ProjectResourceModel) {
 	m.ID = types.StringValue(p.ID)
 	m.Name = types.StringValue(p.Name)
-	m.Description = types.StringValue(p.Description)
+	m.Description = stringOrNull(p.Description)
 	m.Etag = types.StringValue(p.Etag)
 	m.CreatedOn = types.StringValue(p.CreatedOn)
 	m.ModifiedOn = types.StringValue(p.ModifiedOn)

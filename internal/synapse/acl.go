@@ -1,4 +1,3 @@
-
 package synapse
 
 import (
@@ -52,6 +51,7 @@ func (c *Client) GetACL(ctx context.Context, entityID string) (*ACL, error) {
 // If the entity inherits its ACL (e.g. a folder), a local ACL is created via POST,
 // breaking inheritance.
 func (c *Client) UpsertACL(ctx context.Context, entityID string, acl *ACL) (*ACL, error) {
+	defer c.lock("entity-acl:" + entityID)()
 	acl.ID = entityID
 
 	hasLocal, err := c.HasLocalACL(ctx, entityID)

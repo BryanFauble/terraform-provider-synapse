@@ -1,4 +1,3 @@
-
 package synapse
 
 import (
@@ -6,13 +5,12 @@ import (
 	"net/http"
 )
 
-const folderConcreteType = "org.sagebionetworks.repo.model.Folder"
-
 // Folder represents a Synapse Folder entity.
 // A folder must have a parent — either a Project or another Folder.
 type Folder struct {
 	ID           string `json:"id,omitempty"`
 	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
 	ParentID     string `json:"parentId"`
 	Etag         string `json:"etag,omitempty"`
 	CreatedOn    string `json:"createdOn,omitempty"`
@@ -23,10 +21,11 @@ type Folder struct {
 }
 
 // CreateFolder creates a new Synapse folder under the given parent (project or folder).
-func (c *Client) CreateFolder(ctx context.Context, name, parentID string) (*Folder, error) {
+func (c *Client) CreateFolder(ctx context.Context, name, description, parentID string) (*Folder, error) {
 	body := &Folder{
-		ConcreteType: folderConcreteType,
+		ConcreteType: FolderConcreteType,
 		Name:         name,
+		Description:  description,
 		ParentID:     parentID,
 	}
 	var result Folder
@@ -45,17 +44,22 @@ func (c *Client) GetFolder(ctx context.Context, id string) (*Folder, error) {
 	return &result, nil
 }
 
-// UpdateFolder updates a Synapse folder. etag is required for optimistic concurrency.
-func (c *Client) UpdateFolder(ctx context.Context, id, etag, name, parentID string) (*Folder, error) {
-	body := &Folder{
-		ID:           id,
-		ConcreteType: folderConcreteType,
-		Name:         name,
-		ParentID:     parentID,
-		Etag:         etag,
+// UpdateFolder renames, re-describes or moves a Synapse folder. etag is
+// required for optimistic concurrency. Changing parentID moves the folder and
+// everything in it.
+func (c *Client) UpdateFolder(ctx context.Context, id, etag, name, description, parentID string) (*Folder, error) {
+	var fields map[string]interface{}
+	if err := c.do(ctx, http.MethodGet, "/entity/"+id, nil, &fields); err != nil {
+		return nil, err
+	}
+	fields["name"] = name
+	fields["parentId"] = parentID
+	SetEntityField(fields, "description", description)
+	if etag != "" {
+		fields["etag"] = etag
 	}
 	var result Folder
-	if err := c.do(ctx, http.MethodPut, "/entity/"+id, body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, "/entity/"+id, fields, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

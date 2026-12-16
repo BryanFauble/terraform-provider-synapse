@@ -57,10 +57,10 @@ type folderNode struct {
 }
 
 type aclNode struct {
-	entityID   string
-	entityTF   string // TF expression for entity_id
-	aclTFName  string // TF resource name for this ACL
-	acl        *synapse.ACL
+	entityID  string
+	entityTF  string // TF expression for entity_id
+	aclTFName string // TF resource name for this ACL
+	acl       *synapse.ACL
 }
 
 type teamNode struct {
@@ -69,13 +69,13 @@ type teamNode struct {
 }
 
 type config struct {
-	projectID    string
-	project      *synapse.Project
-	projectTF    string
-	me           *synapse.UserProfile
-	folders      []folderNode
-	teams        map[string]*teamNode // keyed by team ID string
-	acls         []aclNode
+	projectID string
+	project   *synapse.Project
+	projectTF string
+	me        *synapse.UserProfile
+	folders   []folderNode
+	teams     map[string]*teamNode // keyed by team ID string
+	acls      []aclNode
 }
 
 func collect(ctx context.Context, client *synapse.Client, projectID string) (*config, error) {

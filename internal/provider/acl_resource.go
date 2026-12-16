@@ -1,4 +1,3 @@
-
 package provider
 
 import (
@@ -8,14 +7,20 @@ import (
 
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-var _ resource.Resource = &ACLResource{}
+var (
+	_ resource.Resource                   = &ACLResource{}
+	_ resource.ResourceWithImportState    = &ACLResource{}
+	_ resource.ResourceWithValidateConfig = &ACLResource{}
+)
 
 func NewACLResource() resource.Resource {
 	return &ACLResource{}
@@ -83,8 +88,10 @@ func (r *ACLResource) Schema(ctx context.Context, req resource.SchemaRequest, re
 				NestedObject: schema.NestedBlockObject{
 					Attributes: map[string]schema.Attribute{
 						"principal_id": schema.StringAttribute{
-							MarkdownDescription: "Synapse principal ID of the user or team (numeric, as a string).",
-							Required:            true,
+							MarkdownDescription: "Synapse principal ID of the user or team (numeric, as a string), " +
+								"or `PUBLIC` or `AUTHENTICATED_USERS`.",
+							Required:   true,
+							Validators: []validator.String{principalIDValidator{}},
 						},
 						"access_type": schema.SetAttribute{
 							MarkdownDescription: "Set of permission strings to grant.",
@@ -99,18 +106,39 @@ func (r *ACLResource) Schema(ctx context.Context, req resource.SchemaRequest, re
 }
 
 func (r *ACLResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
+	r.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
+}
+
+// ValidateConfig rejects two resource_access blocks for the same principal
+// (for example PUBLIC and 273949), which Synapse would merge into one entry.
+func (r *ACLResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var set types.Set
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("resource_access"), &set)...)
+	if resp.Diagnostics.HasError() || set.IsNull() || set.IsUnknown() {
 		return
 	}
-	client, ok := req.ProviderData.(*synapse.Client)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected resource provider data type",
-			fmt.Sprintf("Expected *synapse.Client, got %T", req.ProviderData),
-		)
+	var entries []ResourceAccessModel
+	resp.Diagnostics.Append(set.ElementsAs(ctx, &entries, false)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	r.client = client
+	seen := map[int64]string{}
+	for _, e := range entries {
+		if e.PrincipalID.IsNull() || e.PrincipalID.IsUnknown() {
+			continue
+		}
+		id, err := synapse.ParsePrincipalID(e.PrincipalID.ValueString())
+		if err != nil {
+			continue
+		}
+		if prev, ok := seen[id]; ok {
+			resp.Diagnostics.AddAttributeError(path.Root("resource_access"), "Duplicate principal",
+				fmt.Sprintf("Principal %s (also given as %s) has more than one resource_access block. "+
+					"Put all of its permissions in one block.", e.PrincipalID.ValueString(), prev))
+			return
+		}
+		seen[id] = e.PrincipalID.ValueString()
+	}
 }
 
 func (r *ACLResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -221,18 +249,21 @@ func (r *ACLResource) Delete(ctx context.Context, req resource.DeleteRequest, re
 	}
 }
 
+// ImportState imports the ACL of an entity by the entity's Synapse ID.
+func (r *ACLResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("entity_id"), req.ID)...)
+}
+
 // modelToACL converts the Terraform model into a synapse.ACL for API calls.
 func modelToACL(ctx context.Context, m *ACLResourceModel) (*synapse.ACL, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	acl := &synapse.ACL{}
 	for _, entry := range m.ResourceAccess {
-		principalID, err := strconv.ParseInt(entry.PrincipalID.ValueString(), 10, 64)
+		principalID, err := synapse.ParsePrincipalID(entry.PrincipalID.ValueString())
 		if err != nil {
-			diags.AddError(
-				"Invalid principal_id",
-				fmt.Sprintf("principal_id %q is not a valid integer: %s", entry.PrincipalID.ValueString(), err),
-			)
+			diags.AddError("Invalid principal_id", err.Error())
 			return nil, diags
 		}
 
@@ -251,8 +282,17 @@ func modelToACL(ctx context.Context, m *ACLResourceModel) (*synapse.ACL, diag.Di
 }
 
 // aclToModel converts a Synapse ACL API response into the Terraform state model.
+// A principal is written the way m already wrote it (for example PUBLIC rather
+// than 273949), so reading back does not show a change.
 func aclToModel(ctx context.Context, acl *synapse.ACL, m *ACLResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+
+	spelling := map[int64]string{}
+	for _, entry := range m.ResourceAccess {
+		if id, err := synapse.ParsePrincipalID(entry.PrincipalID.ValueString()); err == nil {
+			spelling[id] = entry.PrincipalID.ValueString()
+		}
+	}
 
 	m.ID = types.StringValue(acl.ID)
 	m.EntityID = types.StringValue(acl.ID)
@@ -264,8 +304,12 @@ func aclToModel(ctx context.Context, acl *synapse.ACL, m *ACLResourceModel) diag
 		if diags.HasError() {
 			return diags
 		}
+		principal, ok := spelling[ra.PrincipalID]
+		if !ok {
+			principal = strconv.FormatInt(ra.PrincipalID, 10)
+		}
 		m.ResourceAccess = append(m.ResourceAccess, ResourceAccessModel{
-			PrincipalID: types.StringValue(strconv.FormatInt(ra.PrincipalID, 10)),
+			PrincipalID: types.StringValue(principal),
 			AccessType:  accessTypeSet,
 		})
 	}

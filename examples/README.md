@@ -6,4 +6,10 @@ The document generation tool looks for files in the following locations by defau
 
 * **provider/provider.tf** example file for the provider index page
 * **data-sources/`full data source name`/data-source.tf** example file for the named data source page
-* **resources/`full resource name`/resource.tf** example file for the named data source page
+* **resources/`full resource name`/resource.tf** example file for the named resource page
+* **resources/`full resource name`/import.sh** example import command for the named resource page
+
+Runnable configurations that are not used by the documentation tool:
+
+* **synapseformation/example-template** — translation of synapseformation's `templates/example_template.yaml` (team, project, folders, grants)
+* **synapseformation/curator-template** — translation of synapseformation's `templates/curator_template.yaml` (schema organization, JSON schema, and the metadata curation modules in `../modules`)
