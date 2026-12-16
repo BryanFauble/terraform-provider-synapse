@@ -86,7 +86,10 @@ func ParseSchemaURI(uri string) (organization, name, version string, err error) 
 	if organization == "" || name == "" {
 		return "", "", "", fmt.Errorf("%q is not a schema URI of the form <organization>-<name>[-<version>]", uri)
 	}
-	if err := ValidateOrganizationName(organization); err != nil {
+	// Only the characters are checked, not the rules for creating an
+	// organization (length, no "sagebionetworks"): a URI may name a schema in
+	// an existing organization such as Synapse's own org.sagebionetworks.
+	if err := checkDottedName("organization", organization); err != nil {
 		return "", "", "", fmt.Errorf("%q is not a valid schema URI: %w", uri, err)
 	}
 	if err := ValidateSchemaName(name); err != nil {

@@ -79,7 +79,7 @@ func TestParseSchemaURI(t *testing.T) {
 		// characters that change a request path.
 		"org-Name?-1.0.0", "my.org-Name?-1.0.0", "my.org-Bio-1.0.0#", "my.org-Bio?x", "my.org-Bio/../x-1.0.0",
 		"my.org-Bio-1.0.0/..", "my.org-Bio%2F-1.0.0", "../my.org-Bio", "my.org-Bio-1.0", "my.org-Bio-0.0.0",
-		"short-Bio-1.0.0", "sagebionetworks.org-Bio", "my.org-2Bio",
+		"my.org-2Bio", "2org-Bio",
 	}
 	for _, uri := range bad {
 		if _, _, _, err := ParseSchemaURI(uri); err == nil {
@@ -89,7 +89,10 @@ func TestParseSchemaURI(t *testing.T) {
 			t.Errorf("ValidateSchemaURI(%q) = nil, want an error", uri)
 		}
 	}
-	for _, uri := range []string{"my.org-Bio", "my.org-Bio.specimen-1.2.3", "example.org-Biospecimen-0.0.1"} {
+	// A URI may name a schema in an existing organization that could not be
+	// created today, such as Synapse's own or a short legacy name.
+	for _, uri := range []string{"my.org-Bio", "my.org-Bio.specimen-1.2.3", "example.org-Biospecimen-0.0.1",
+		"org.sagebionetworks-repo.model.FileEntity", "org.sagebionetworks-Foo-1.0.0", "short-Bio-1.0.0"} {
 		if err := ValidateSchemaURI(uri); err != nil {
 			t.Errorf("ValidateSchemaURI(%q) = %v", uri, err)
 		}

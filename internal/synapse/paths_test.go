@@ -22,7 +22,7 @@ var malformedNumericIDs = []string{
 
 var malformedSchemaURIs = []string{
 	"org-Name?-1.0.0", "my.org-Bio-1.0.0#", "my.org-Bio?x", "my.org-Bio/../x-1.0.0", "my.org-Bio-1.0.0/..",
-	"my.org-Bio%2F-1.0.0", "../my.org-Bio", "my.org-Bio-1.0", "my.org-Bio-v1.0.0", "short-Bio-1.0.0", "",
+	"my.org-Bio%2F-1.0.0", "../my.org-Bio", "my.org-Bio-1.0", "my.org-Bio-v1.0.0", "2org-Bio-1.0.0", "",
 }
 
 // assertNothingSent fails if the client sent any request at all.
