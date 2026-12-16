@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -189,6 +190,76 @@ func TestPostNotRetriedOnGatewayError(t *testing.T) {
 	}
 	if n := len(s.find("POST", "/repo/v1/entity")); n != 1 {
 		t.Errorf("POST sent %d times, want 1", n)
+	}
+}
+
+// dropConnection closes the connection without a response, as a load
+// balancer does when it drops a connection mid-request.
+func dropConnection(t *testing.T, w http.ResponseWriter) {
+	t.Helper()
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		t.Error("the response writer cannot hijack the connection")
+		return
+	}
+	conn, _, err := hj.Hijack()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	_ = conn.Close()
+}
+
+func TestRetriesDroppedConnection(t *testing.T) {
+	s := newTestServer(t)
+	attempts := 0
+	s.handle("GET /repo/v1/entity/syn1", func(w http.ResponseWriter, r *http.Request) {
+		if attempts++; attempts == 1 {
+			dropConnection(t, w)
+			return
+		}
+		reply(w, http.StatusOK, map[string]string{"id": "syn1"})
+	})
+	e, err := s.client().GetEntity(context.Background(), "syn1")
+	if err != nil {
+		t.Fatalf("GetEntity: %v", err)
+	}
+	if e.ID != "syn1" || attempts < 2 {
+		t.Errorf("got %q after %d attempts, want syn1 after a retry", e.ID, attempts)
+	}
+}
+
+func TestPostNotRetriedOnDroppedConnection(t *testing.T) {
+	s := newTestServer(t)
+	s.handle("POST /repo/v1/entity", func(w http.ResponseWriter, r *http.Request) {
+		dropConnection(t, w)
+	})
+	if _, err := s.client().CreateEntity(context.Background(), map[string]string{"name": "x"}); err == nil {
+		t.Fatal("CreateEntity succeeded on a dropped connection")
+	}
+	if n := len(s.find("POST", "/repo/v1/entity")); n != 1 {
+		t.Errorf("POST sent %d times, want 1: it may have been processed", n)
+	}
+}
+
+func TestRetriesWhenConnectionRefused(t *testing.T) {
+	// Nothing listens on the address, so nothing was sent and even a POST is
+	// retried, up to MaxRetries.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	c := NewClientWithOptions(Options{AuthToken: "t", RepoEndpoint: "http://" + addr + "/repo/v1", MaxRetries: 2, RetryBaseDelay: time.Millisecond})
+	start := time.Now()
+	_, err = c.CreateEntity(context.Background(), map[string]string{"name": "x"})
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" {
+		t.Fatalf("err = %v, want a dial error", err)
+	}
+	if time.Since(start) < 3*time.Millisecond {
+		t.Errorf("gave up after %v, want 2 retries with backoff (1ms + 2ms)", time.Since(start))
 	}
 }
 

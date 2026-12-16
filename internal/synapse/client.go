@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -82,7 +83,16 @@ func NewClientWithOptions(o Options) *Client {
 		locks:          map[string]*sync.Mutex{},
 	}
 	if c.httpClient == nil {
-		c.httpClient = &http.Client{Timeout: 5 * time.Minute}
+		// Go keeps idle connections for 90s by default, longer than the 60s
+		// after which AWS load balancers (in front of Synapse) drop them.
+		// Reusing a dropped connection fails the request with a reset.
+		client := &http.Client{Timeout: 5 * time.Minute}
+		if t, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport := t.Clone()
+			transport.IdleConnTimeout = 30 * time.Second
+			client.Transport = transport
+		}
+		c.httpClient = client
 	}
 	if c.baseURL == "" {
 		c.baseURL = ProductionRepoEndpoint
@@ -206,8 +216,29 @@ func retryable(method string, status int) bool {
 	return false
 }
 
+// retryableError reports whether a request that failed without a response is
+// worth retrying. If no connection was made, nothing was sent, so any method
+// can be retried. A connection that drops mid-request may do so after the
+// server did the work, so then, as with gateway errors, POST is not retried.
+// Timeouts are not retried either: each attempt could take minutes.
+func retryableError(ctx context.Context, method string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	return method != http.MethodPost
+}
+
 // request executes an authenticated request and returns the HTTP status.
-// Throttled and unavailable responses are retried with exponential backoff.
+// Throttled and unavailable responses, and dropped connections, are retried
+// with exponential backoff.
 func (c *Client) request(ctx context.Context, method, base, path string, body, out interface{}) (int, error) {
 	var payload []byte
 	if body != nil {
@@ -223,6 +254,15 @@ func (c *Client) request(ctx context.Context, method, base, path string, body, o
 	}
 
 	delay := c.retryBaseDelay
+	backoff := func() error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay *= 2
+		return nil
+	}
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
 		if err != nil {
@@ -235,21 +275,28 @@ func (c *Client) request(ctx context.Context, method, base, path string, body, o
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
+			if attempt < c.maxRetries && retryableError(ctx, method, err) {
+				if backoff() == nil {
+					continue
+				}
+			}
 			return 0, fmt.Errorf("executing %s %s: %w", method, path, err)
 		}
 		respBody, readErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if readErr != nil {
+			if attempt < c.maxRetries && retryableError(ctx, method, readErr) {
+				if backoff() == nil {
+					continue
+				}
+			}
 			return resp.StatusCode, fmt.Errorf("reading response of %s %s: %w", method, path, readErr)
 		}
 
 		if retryable(method, resp.StatusCode) && attempt < c.maxRetries {
-			select {
-			case <-ctx.Done():
-				return resp.StatusCode, ctx.Err()
-			case <-time.After(delay):
+			if err := backoff(); err != nil {
+				return resp.StatusCode, err
 			}
-			delay *= 2
 			continue
 		}
 
