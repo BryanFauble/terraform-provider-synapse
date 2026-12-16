@@ -1,14 +1,20 @@
-
 package provider
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/function"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -20,11 +26,18 @@ var _ provider.Provider = &SynapseProvider{}
 // SynapseProvider defines the Synapse Terraform provider implementation.
 type SynapseProvider struct {
 	version string
+
+	// httpClient, when set, replaces the Synapse client's default HTTP
+	// client. Tests use it to keep requests from leaving the machine.
+	httpClient *http.Client
 }
 
 // SynapseProviderModel describes the provider configuration.
 type SynapseProviderModel struct {
-	AuthToken types.String `tfsdk:"auth_token"`
+	AuthToken    types.String `tfsdk:"auth_token"`
+	Staging      types.Bool   `tfsdk:"staging"`
+	RepoEndpoint types.String `tfsdk:"repo_endpoint"`
+	FileEndpoint types.String `tfsdk:"file_endpoint"`
 }
 
 func (p *SynapseProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -37,12 +50,58 @@ func (p *SynapseProvider) Schema(ctx context.Context, req provider.SchemaRequest
 		MarkdownDescription: "Provider for managing Synapse.org resources as infrastructure as code.",
 		Attributes: map[string]schema.Attribute{
 			"auth_token": schema.StringAttribute{
-				MarkdownDescription: "Synapse personal access token. Can also be set via the `SYNAPSE_AUTH_TOKEN` environment variable.",
-				Optional:            true,
-				Sensitive:           true,
+				MarkdownDescription: "Synapse personal access token. Defaults to the `SYNAPSE_AUTH_TOKEN` environment " +
+					"variable, then to `authtoken` in the `[authentication]` section of `~/.synapseConfig`.",
+				Optional:  true,
+				Sensitive: true,
+			},
+			"staging": schema.BoolAttribute{
+				MarkdownDescription: "Send every request to Synapse staging (`https://staging.synapse.org`) instead of " +
+					"production. When set, it beats the environment: `staging = false` means production even if " +
+					"`SYNAPSE_REPO_ENDPOINT`, `SYNAPSE_FILE_ENDPOINT` or `SYNAPSE_STAGING` is set. When null, those " +
+					"endpoint variables apply, then `SYNAPSE_STAGING` (`1`, `true` or `yes`), then production. " +
+					"`repo_endpoint` and `file_endpoint` beat it. Staging is a copy of production, so the same " +
+					"Synapse IDs exist in both: keep the state of staging and production configurations apart.",
+				Optional: true,
+			},
+			"repo_endpoint": schema.StringAttribute{
+				MarkdownDescription: endpointDescription("repository", "https://repo-prod.prod.sagebase.org/repo/v1",
+					"SYNAPSE_REPO_ENDPOINT", "file_endpoint"),
+				Optional: true,
+			},
+			"file_endpoint": schema.StringAttribute{
+				MarkdownDescription: endpointDescription("file", "https://file-prod.prod.sagebase.org/file/v1",
+					"SYNAPSE_FILE_ENDPOINT", "repo_endpoint"),
+				Optional: true,
 			},
 		},
 	}
+}
+
+func endpointDescription(service, example, envVar, other string) string {
+	return fmt.Sprintf("Override the %s service URL, e.g. `%s`. It beats `staging`. When unset, `staging` "+
+		"decides if it is set; otherwise the URL defaults to the `%s` environment variable, then to staging if "+
+		"`SYNAPSE_STAGING` is set, then to production. Set `%s` too: overriding only one of the two is an error. "+
+		"The auth token is sent to this URL, so it must use `https`, except on a loopback host (`localhost`, "+
+		"`127.0.0.0/8`, `::1`), and a host outside `sagebase.org` and `synapse.org` gets a warning.",
+		service, example, envVar, other)
+}
+
+func envBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+func firstSet(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (p *SynapseProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -53,22 +112,162 @@ func (p *SynapseProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
+	repo := resolveEndpoint("repo_endpoint", data.RepoEndpoint, data.Staging, "SYNAPSE_REPO_ENDPOINT",
+		synapse.ProductionRepoEndpoint, synapse.StagingRepoEndpoint)
+	file := resolveEndpoint("file_endpoint", data.FileEndpoint, data.Staging, "SYNAPSE_FILE_ENDPOINT",
+		synapse.ProductionFileEndpoint, synapse.StagingFileEndpoint)
+	resp.Diagnostics.Append(checkEndpoints(repo, file)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	authToken := os.Getenv("SYNAPSE_AUTH_TOKEN")
 	if !data.AuthToken.IsNull() && !data.AuthToken.IsUnknown() {
 		authToken = data.AuthToken.ValueString()
 	}
-
 	if authToken == "" {
-		resp.Diagnostics.AddError(
+		token, err := synapse.TokenFromConfigFile(synapse.DefaultConfigFile())
+		if err != nil {
+			resp.Diagnostics.AddWarning("Could not read ~/.synapseConfig", err.Error())
+		}
+		authToken = token
+	}
+	if authToken == "" {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("auth_token"),
 			"Missing Synapse auth token",
-			"Set auth_token in the provider block or via the SYNAPSE_AUTH_TOKEN environment variable.",
+			"Set auth_token in the provider block, the SYNAPSE_AUTH_TOKEN environment variable, "+
+				"or authtoken in the [authentication] section of ~/.synapseConfig.",
 		)
 		return
 	}
 
-	client := synapse.NewClient(authToken)
+	client := synapse.NewClientWithOptions(synapse.Options{
+		AuthToken:    authToken,
+		RepoEndpoint: repo.url,
+		FileEndpoint: file.url,
+		UserAgent:    "terraform-provider-synapse/" + p.version,
+		HTTPClient:   p.httpClient,
+	})
 	resp.DataSourceData = client
 	resp.ResourceData = client
+}
+
+// endpoint is a resolved service URL and what set it.
+type endpoint struct {
+	attribute  string // the provider attribute, e.g. repo_endpoint
+	url        string
+	source     string // what set url, for diagnostics
+	production string
+	staging    string
+}
+
+// resolveEndpoint picks a service URL. A setting in the provider block beats
+// the environment: the endpoint attribute, then staging when it is not null,
+// then the endpoint environment variable, then SYNAPSE_STAGING, then
+// production. So staging = false means production whatever the environment
+// says.
+func resolveEndpoint(attribute string, configured types.String, staging types.Bool, envVar, production, stagingURL string) endpoint {
+	e := endpoint{attribute: attribute, production: production, staging: stagingURL}
+	switch {
+	case configured.ValueString() != "": // "" when null or unknown
+		e.url, e.source = configured.ValueString(), attribute
+	case !staging.IsNull() && !staging.IsUnknown():
+		e.url, e.source = production, "staging = false"
+		if staging.ValueBool() {
+			e.url, e.source = stagingURL, "staging = true"
+		}
+	case os.Getenv(envVar) != "":
+		e.url, e.source = os.Getenv(envVar), envVar
+	case envBool("SYNAPSE_STAGING"):
+		e.url, e.source = stagingURL, "SYNAPSE_STAGING"
+	default:
+		e.url, e.source = production, "the production default"
+	}
+	return e
+}
+
+// stack describes the Synapse the endpoint belongs to.
+func (e endpoint) stack() string {
+	switch strings.TrimRight(e.url, "/") {
+	case e.production:
+		return "production"
+	case e.staging:
+		return "staging"
+	}
+	return "a custom URL"
+}
+
+// String shows the URL without any password in it.
+func (e endpoint) String() string {
+	if u, err := url.Parse(e.url); err == nil {
+		return u.Redacted()
+	}
+	return e.url
+}
+
+// diagnostic points d at the endpoint's attribute when the URL came from it.
+func (e endpoint) diagnostic(d diag.Diagnostic) diag.Diagnostic {
+	if e.source == e.attribute {
+		return diag.WithPath(path.Root(e.attribute), d)
+	}
+	return d
+}
+
+// checkEndpoints guards the auth token, which is sent to both endpoints: each
+// must use https, unless its host is a loopback address, a host outside
+// Synapse gets a warning, and both must point at the same Synapse.
+func checkEndpoints(repo, file endpoint) diag.Diagnostics {
+	var diags diag.Diagnostics
+	for _, e := range []endpoint{repo, file} {
+		u, err := url.Parse(e.url)
+		if err != nil || u.Host == "" {
+			diags.Append(e.diagnostic(diag.NewErrorDiagnostic("Invalid Synapse endpoint", fmt.Sprintf(
+				"%s (from %s) must be an absolute URL such as %s, got %q.", e.attribute, e.source, e.production, e))))
+			continue
+		}
+		host := u.Hostname()
+		if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(host)) {
+			diags.Append(e.diagnostic(diag.NewErrorDiagnostic("Insecure Synapse endpoint", fmt.Sprintf(
+				"%s (from %s) is %s. The Synapse auth token is sent to it, so it must use https; plain http "+
+					"is accepted only for a loopback host (localhost, 127.0.0.0/8, ::1).", e.attribute, e.source, e))))
+		}
+		// A loopback endpoint is a local test server, not somewhere a token leaks to.
+		if !isSynapseHost(host) && !isLoopbackHost(host) {
+			diags.Append(e.diagnostic(diag.NewWarningDiagnostic("Synapse endpoint outside Synapse", fmt.Sprintf(
+				"%s (from %s) is %s, whose host is not under sagebase.org or synapse.org. Your Synapse auth "+
+					"token is sent to it: use it only if you trust that host.", e.attribute, e.source, e))))
+		}
+	}
+	if repo.stack() != file.stack() {
+		diags.AddError("Incomplete Synapse endpoint override", fmt.Sprintf(
+			"repo_endpoint is %s (%s, from %s) but file_endpoint is %s (%s, from %s): they must point at the "+
+				"same Synapse. Set both repo_endpoint and file_endpoint, or both SYNAPSE_REPO_ENDPOINT and "+
+				"SYNAPSE_FILE_ENDPOINT.", repo, repo.stack(), repo.source, file, file.stack(), file.source))
+	}
+	return diags
+}
+
+// isLoopbackHost reports whether host is localhost or a loopback IP address
+// (127.0.0.0/8 or ::1).
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// isSynapseHost reports whether host is sagebase.org, synapse.org or under one
+// of them.
+func isSynapseHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	for _, domain := range []string{"sagebase.org", "synapse.org"} {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *SynapseProvider) Resources(ctx context.Context) []func() resource.Resource {
@@ -77,6 +276,13 @@ func (p *SynapseProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewFolderResource,
 		NewTeamResource,
 		NewACLResource,
+		NewACLGrantsResource,
+		NewSchemaOrganizationResource,
+		NewJSONSchemaResource,
+		NewSchemaBindingResource,
+		NewRecordSetResource,
+		NewSchemaEntityViewResource,
+		NewCurationTaskResource,
 	}
 }
 

@@ -1,15 +1,15 @@
-
 package provider
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -27,14 +27,15 @@ type FolderResource struct {
 
 // FolderResourceModel describes the resource data model.
 type FolderResourceModel struct {
-	ID         types.String `tfsdk:"id"`
-	Name       types.String `tfsdk:"name"`
-	ParentID   types.String `tfsdk:"parent_id"`
-	Etag       types.String `tfsdk:"etag"`
-	CreatedOn  types.String `tfsdk:"created_on"`
-	ModifiedOn types.String `tfsdk:"modified_on"`
-	CreatedBy  types.String `tfsdk:"created_by"`
-	ModifiedBy types.String `tfsdk:"modified_by"`
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	Description types.String `tfsdk:"description"`
+	ParentID    types.String `tfsdk:"parent_id"`
+	Etag        types.String `tfsdk:"etag"`
+	CreatedOn   types.String `tfsdk:"created_on"`
+	ModifiedOn  types.String `tfsdk:"modified_on"`
+	CreatedBy   types.String `tfsdk:"created_by"`
+	ModifiedBy  types.String `tfsdk:"modified_by"`
 }
 
 func (r *FolderResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -56,13 +57,16 @@ func (r *FolderResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				MarkdownDescription: "Name of the folder.",
 				Required:            true,
 			},
+			"description": schema.StringAttribute{
+				MarkdownDescription: "Description of the folder.",
+				Optional:            true,
+				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
+			},
 			"parent_id": schema.StringAttribute{
-				MarkdownDescription: "Synapse ID of the parent entity — either a `synapse_project` or a `synapse_folder`.",
-				Required:            true,
-				PlanModifiers: []planmodifier.String{
-					// Moving a folder to a different parent requires destroy+recreate.
-					stringplanmodifier.RequiresReplace(),
-				},
+				MarkdownDescription: "Synapse ID of the parent entity — either a `synapse_project` or a `synapse_folder`. " +
+					"Changing it moves the folder, with everything in it, to the new parent.",
+				Required:   true,
+				Validators: []validator.String{entityIDValidator()},
 			},
 			"etag": schema.StringAttribute{
 				MarkdownDescription: "Entity tag used for optimistic concurrency control.",
@@ -95,18 +99,7 @@ func (r *FolderResource) Schema(ctx context.Context, req resource.SchemaRequest,
 }
 
 func (r *FolderResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	client, ok := req.ProviderData.(*synapse.Client)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected resource provider data type",
-			fmt.Sprintf("Expected *synapse.Client, got %T", req.ProviderData),
-		)
-		return
-	}
-	r.client = client
+	r.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
 }
 
 func (r *FolderResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -116,7 +109,7 @@ func (r *FolderResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	folder, err := r.client.CreateFolder(ctx, data.Name.ValueString(), data.ParentID.ValueString())
+	folder, err := r.client.CreateFolder(ctx, data.Name.ValueString(), data.Description.ValueString(), data.ParentID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating Synapse folder", err.Error())
 		return
@@ -165,6 +158,7 @@ func (r *FolderResource) Update(ctx context.Context, req resource.UpdateRequest,
 		state.ID.ValueString(),
 		state.Etag.ValueString(),
 		plan.Name.ValueString(),
+		plan.Description.ValueString(),
 		plan.ParentID.ValueString(),
 	)
 	if err != nil {
@@ -190,6 +184,9 @@ func (r *FolderResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *FolderResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	var data FolderResourceModel
 	data.ID = types.StringValue(req.ID)
 
@@ -206,6 +203,7 @@ func (r *FolderResource) ImportState(ctx context.Context, req resource.ImportSta
 func folderToState(f *synapse.Folder, m *FolderResourceModel) {
 	m.ID = types.StringValue(f.ID)
 	m.Name = types.StringValue(f.Name)
+	m.Description = stringOrNull(f.Description)
 	m.ParentID = types.StringValue(f.ParentID)
 	m.Etag = types.StringValue(f.Etag)
 	m.CreatedOn = types.StringValue(f.CreatedOn)

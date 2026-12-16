@@ -36,7 +36,7 @@ func (c *Client) GetFolderChildren(ctx context.Context, parentID string) ([]Enti
 			NextPageToken: nextPageToken,
 		}
 		var resp entityChildrenResponse
-		if err := c.do(ctx, http.MethodPost, "/entity/children", body, &resp); err != nil {
+		if err := c.do(ctx, http.MethodPost, reqPath("/entity/children"), body, &resp); err != nil {
 			return nil, err
 		}
 		all = append(all, resp.Page...)

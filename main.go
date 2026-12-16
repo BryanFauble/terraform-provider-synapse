@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -6,8 +5,8 @@ import (
 	"flag"
 	"log"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/provider"
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 )
 
 var (

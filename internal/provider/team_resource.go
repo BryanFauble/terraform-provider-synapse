@@ -2,12 +2,15 @@ package provider
 
 import (
 	"context"
-	"fmt"
+
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -23,12 +26,13 @@ type TeamResource struct {
 }
 
 type TeamResourceModel struct {
-	ID          types.String `tfsdk:"id"`
-	Name        types.String `tfsdk:"name"`
-	Description types.String `tfsdk:"description"`
-	CreatedOn   types.String `tfsdk:"created_on"`
-	ModifiedOn  types.String `tfsdk:"modified_on"`
-	CreatedBy   types.String `tfsdk:"created_by"`
+	ID            types.String `tfsdk:"id"`
+	Name          types.String `tfsdk:"name"`
+	Description   types.String `tfsdk:"description"`
+	CanPublicJoin types.Bool   `tfsdk:"can_public_join"`
+	CreatedOn     types.String `tfsdk:"created_on"`
+	ModifiedOn    types.String `tfsdk:"modified_on"`
+	CreatedBy     types.String `tfsdk:"created_by"`
 }
 
 func (r *TeamResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -51,12 +55,15 @@ func (r *TeamResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Required:            true,
 			},
 			"description": schema.StringAttribute{
-				MarkdownDescription: "Description of the team.",
+				MarkdownDescription: "Description of the team. Removing it clears the description in Synapse.",
+				Optional:            true,
+				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
+			},
+			"can_public_join": schema.BoolAttribute{
+				MarkdownDescription: "Whether anyone can join the team without approval. Defaults to `false`.",
 				Optional:            true,
 				Computed:            true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
+				Default:             booldefault.StaticBool(false),
 			},
 			"created_on": schema.StringAttribute{
 				MarkdownDescription: "Timestamp when the team was created.",
@@ -81,18 +88,7 @@ func (r *TeamResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 }
 
 func (r *TeamResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	client, ok := req.ProviderData.(*synapse.Client)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected resource provider data type",
-			fmt.Sprintf("Expected *synapse.Client, got %T", req.ProviderData),
-		)
-		return
-	}
-	r.client = client
+	r.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
 }
 
 func (r *TeamResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -102,7 +98,7 @@ func (r *TeamResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
-	team, err := r.client.CreateTeam(ctx, data.Name.ValueString(), data.Description.ValueString())
+	team, err := r.client.CreateTeam(ctx, data.Name.ValueString(), data.Description.ValueString(), data.CanPublicJoin.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating Synapse team", err.Error())
 		return
@@ -146,7 +142,7 @@ func (r *TeamResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	team, err := r.client.UpdateTeam(ctx, state.ID.ValueString(), plan.Name.ValueString(), plan.Description.ValueString())
+	team, err := r.client.UpdateTeam(ctx, state.ID.ValueString(), plan.Name.ValueString(), plan.Description.ValueString(), plan.CanPublicJoin.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating Synapse team", err.Error())
 		return
@@ -170,6 +166,9 @@ func (r *TeamResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 }
 
 func (r *TeamResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, "its numeric team ID, such as 3412345", numericID("team"), &resp.Diagnostics) {
+		return
+	}
 	var data TeamResourceModel
 	data.ID = types.StringValue(req.ID)
 
@@ -186,7 +185,8 @@ func (r *TeamResource) ImportState(ctx context.Context, req resource.ImportState
 func teamToState(t *synapse.Team, m *TeamResourceModel) {
 	m.ID = types.StringValue(t.ID)
 	m.Name = types.StringValue(t.Name)
-	m.Description = types.StringValue(t.Description)
+	m.Description = stringOrNull(t.Description)
+	m.CanPublicJoin = types.BoolValue(t.CanPublicJoin)
 	m.CreatedOn = types.StringValue(t.CreatedOn)
 	m.ModifiedOn = types.StringValue(t.ModifiedOn)
 	m.CreatedBy = types.StringValue(t.CreatedBy)
