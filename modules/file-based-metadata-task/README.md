@@ -22,7 +22,9 @@ no data of its own, since the annotations live on the files.
 
 ```hcl
 module "raw_data_annotation" {
-  source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/file-based-metadata-task"
+  # Pin a release tag or commit: without ?ref, every `terraform init`
+  # takes whatever is on the default branch.
+  source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/file-based-metadata-task?ref=v0.1.0"
 
   folder_id             = synapse_folder.raw_data.id
   curation_task_name    = "RawDataFiles"

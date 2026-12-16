@@ -24,7 +24,9 @@ extension of the Synapse Python client stops creating one in version 5).
 
 ```hcl
 module "biospecimen_metadata" {
-  source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/record-based-metadata-task"
+  # Pin a release tag or commit: without ?ref, every `terraform init`
+  # takes whatever is on the default branch.
+  source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/record-based-metadata-task?ref=v0.1.0"
 
   folder_id              = synapse_folder.biospecimen_records.id
   record_set_name        = "Biospecimen records"

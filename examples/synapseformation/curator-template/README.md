@@ -17,7 +17,9 @@ a schema organization, a JSON schema, and both kinds of metadata curation task.
 Outside this repository, point the modules at GitHub:
 
 ```hcl
-source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/file-based-metadata-task"
+# Pin a release tag or commit: without ?ref, every `terraform init`
+# takes whatever is on the default branch.
+source = "github.com/Sage-Bionetworks/terraform-provider-synapse//modules/file-based-metadata-task?ref=v0.1.0"
 ```
 
 The schema body is read with `file()` rather than written with `jsonencode()`
