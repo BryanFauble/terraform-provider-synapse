@@ -65,7 +65,18 @@ func (r *ACLResource) Schema(ctx context.Context, req resource.SchemaRequest, re
 			"permission set. Always include your own principal ID (via the `synapse_user_profile` data source) " +
 			"with full admin permissions to avoid locking yourself out. " +
 			"Valid `access_type` values: `READ`, `DOWNLOAD`, `CREATE`, `UPDATE`, `DELETE`, `MODERATE`, " +
-			"`CHANGE_PERMISSIONS`, `CHANGE_SETTINGS`.",
+			"`CHANGE_PERMISSIONS`, `CHANGE_SETTINGS`.\n\n" +
+			"!> **Destroying this resource does not leave the ACL as it was.** " +
+			"On a **project**, the ACL is reset so that the account Terraform runs as is its only administrator: " +
+			"every other user and team loses access. " +
+			"On a **folder** (or any other entity that is not a project), the local ACL is deleted and the folder " +
+			"inherits its parent's ACL again, which may grant access to more principals than the folder's own ACL did. " +
+			"This applies to ACLs brought under management with `terraform import` too, including ones set up " +
+			"by hand long before Terraform. Whether the entity is a project is read from its type; if Synapse " +
+			"refuses to delete a folder's ACL, the destroy fails and the ACL is left unchanged.\n\n" +
+			"For an imported ACL, add `lifecycle { prevent_destroy = true }` so it cannot be destroyed by " +
+			"accident, or use `synapse_acl_grants` instead to add grants for specific principals while leaving " +
+			"the rest of the ACL alone.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Same as `entity_id` — ACLs are identified by their entity.",
@@ -235,18 +246,15 @@ func (r *ACLResource) Delete(ctx context.Context, req resource.DeleteRequest, re
 		return
 	}
 
-	// For folders: delete the local ACL, restoring inheritance from the parent.
-	// For projects: DELETE returns 403 (projects must always own their ACL).
-	//   Instead, reset the ACL to just the current user as admin — this removes
-	//   any team references so dependent resources (e.g. synapse_team) can be
-	//   destroyed cleanly.
-	err := r.client.DeleteACL(ctx, data.EntityID.ValueString())
-	if synapse.IsForbidden(err) {
-		if err := r.client.ResetACLToCurrentUser(ctx, data.EntityID.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Error resetting Synapse project ACL", err.Error())
-		}
-	} else if err != nil && !synapse.IsNotFound(err) {
-		resp.Diagnostics.AddError("Error deleting Synapse ACL", err.Error())
+	// A project's ACL is reset to just the current user as administrator,
+	// since a project must always own its ACL; this removes any team
+	// references so dependent resources (e.g. synapse_team) can be destroyed
+	// cleanly. Any other entity's local ACL is deleted, restoring inheritance
+	// from its parent. RemoveACL tells projects apart by their type, so a
+	// folder whose ACL cannot be deleted is an error here, not a reset.
+	entityID := data.EntityID.ValueString()
+	if err := r.client.RemoveACL(ctx, entityID); err != nil && !synapse.IsNotFound(err) {
+		resp.Diagnostics.AddError("Error removing the Synapse ACL of "+entityID, err.Error())
 	}
 }
 

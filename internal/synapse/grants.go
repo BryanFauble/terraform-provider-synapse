@@ -155,18 +155,137 @@ func (c *Client) SetEntityGrants(ctx context.Context, entityID string, grants []
 }
 
 // RemoveEntityGrants removes the principals' entries from the entity's local
-// ACL. If deleteLocalACL is true the local ACL is deleted instead, restoring
-// inheritance. Nothing happens if the entity has no local ACL.
-func (c *Client) RemoveEntityGrants(ctx context.Context, entityID string, principals map[int64]bool, deleteLocalACL bool) error {
+// ACL. Nothing happens if the entity has no local ACL.
+//
+// With restoreInheritance (the caller created the local ACL by copying the
+// inherited one down), the local ACL is deleted instead, so the entity
+// inherits again, but only if every entry other than the principals' still
+// grants exactly what the entity would inherit: the ACL of its parent's
+// benefactor. Otherwise deleting it could widen access, for example when
+// someone removed AUTHENTICATED_USERS from the copy by hand, so only the
+// principals are removed and the local ACL is kept; notRestored then says why.
+func (c *Client) RemoveEntityGrants(ctx context.Context, entityID string, principals map[int64]bool, restoreInheritance bool) (notRestored string, err error) {
 	defer c.lock("entity-acl:" + entityID)()
 
 	acl, err := c.GetLocalACL(ctx, entityID)
 	if err != nil || acl == nil {
-		return err
+		return "", err
 	}
-	if deleteLocalACL {
-		return c.DeleteACL(ctx, entityID)
+	if restoreInheritance {
+		benefactor, inherited, readErr := c.inheritedACL(ctx, entityID)
+		if readErr != nil {
+			notRestored = fmt.Sprintf("the ACL that %s would inherit could not be read to check it: %v", entityID, readErr)
+		} else if diffs := accessDifferences(acl.ResourceAccess, inherited.ResourceAccess, principals); len(diffs) > 0 {
+			notRestored = fmt.Sprintf("the entries of %[1]s for principals other than the managed ones differ "+
+				"from the ACL of %[2]s, which %[1]s would inherit: %[3]s", entityID, benefactor, strings.Join(diffs, "; "))
+		} else {
+			return "", c.DeleteACL(ctx, entityID)
+		}
 	}
 	acl.ResourceAccess = ApplyGrants(acl.ResourceAccess, nil, principals)
-	return c.do(ctx, http.MethodPut, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, nil)
+	if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, nil); err != nil {
+		return "", err
+	}
+	return notRestored, nil
+}
+
+// inheritedACL returns the ACL the entity would have without its local ACL,
+// which is that of its parent's benefactor, and the benefactor's ID.
+func (c *Client) inheritedACL(ctx context.Context, entityID string) (string, *ACL, error) {
+	entity, err := c.GetEntity(ctx, entityID)
+	if err != nil {
+		return "", nil, err
+	}
+	if entity.ParentID == "" {
+		return "", nil, fmt.Errorf("%s has no parent", entityID)
+	}
+	benefactor, err := c.GetBenefactor(ctx, entity.ParentID)
+	if err != nil {
+		return "", nil, err
+	}
+	acl, err := c.GetACL(ctx, benefactor)
+	if err != nil {
+		return "", nil, err
+	}
+	return benefactor, acl, nil
+}
+
+// accessSets returns ACL entries as each principal's set of access types.
+// Entries for one principal are merged, and principals left with no access
+// type are left out.
+func accessSets(entries []ResourceAccess) map[int64]map[string]bool {
+	out := map[int64]map[string]bool{}
+	for _, e := range entries {
+		for _, a := range e.AccessType {
+			if out[e.PrincipalID] == nil {
+				out[e.PrincipalID] = map[string]bool{}
+			}
+			out[e.PrincipalID][strings.ToUpper(a)] = true
+		}
+	}
+	return out
+}
+
+// accessDifferences compares two ACLs as sets of principal -> access types,
+// skipping the principals in ignore. It returns one description per
+// principal whose access differs, sorted by principal; none means both ACLs
+// grant the same access.
+func accessDifferences(local, inherited []ResourceAccess, ignore map[int64]bool) []string {
+	l, i := accessSets(local), accessSets(inherited)
+	principals := map[int64]bool{}
+	for p := range l {
+		principals[p] = true
+	}
+	for p := range i {
+		principals[p] = true
+	}
+	ids := make([]int64, 0, len(principals))
+	for p := range principals {
+		if !ignore[p] && !sameSet(l[p], i[p]) {
+			ids = append(ids, p)
+		}
+	}
+	sort.Slice(ids, func(a, b int) bool { return ids[a] < ids[b] })
+
+	out := make([]string, 0, len(ids))
+	for _, p := range ids {
+		out = append(out, fmt.Sprintf("%s has %s locally but %s when inherited",
+			principalName(p), describeAccess(l[p]), describeAccess(i[p])))
+	}
+	return out
+}
+
+func sameSet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func describeAccess(access map[string]bool) string {
+	if len(access) == 0 {
+		return "no access"
+	}
+	out := make([]string, 0, len(access))
+	for a := range access {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
+}
+
+// principalName names a principal in messages, spelling out the well-known
+// ones.
+func principalName(id int64) string {
+	for name, wellKnown := range WellKnownPrincipals {
+		if id == wellKnown {
+			return fmt.Sprintf("%s (%d)", name, id)
+		}
+	}
+	return fmt.Sprintf("principal %d", id)
 }

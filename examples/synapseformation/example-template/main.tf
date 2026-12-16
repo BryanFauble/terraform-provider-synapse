@@ -75,7 +75,8 @@ resource "synapse_acl_grants" "project_acl" {
 
 # mri_folder_acl: { type: acl, resource: !Ref mri }
 # The MRI folder inherits from the project, so the inherited ACL is copied
-# down first; destroying this resource restores inheritance.
+# down first; destroying this resource restores inheritance, unless the
+# folder's other entries no longer match the project's ACL.
 resource "synapse_acl_grants" "mri_folder_acl" {
   entity_id = synapse_folder.mri.id
 

@@ -75,8 +75,10 @@ func TestMalformedEntityIDsNeverReachTheServer(t *testing.T) {
 			return err
 		},
 		"RemoveEntityGrants": func(c *Client, id string) error {
-			return c.RemoveEntityGrants(context.Background(), id, map[int64]bool{1: true}, true)
+			_, err := c.RemoveEntityGrants(context.Background(), id, map[int64]bool{1: true}, true)
+			return err
 		},
+		"RemoveACL": func(c *Client, id string) error { return c.RemoveACL(context.Background(), id) },
 		"GetEntityColumnNames": func(c *Client, id string) error {
 			_, err := c.GetEntityColumnNames(context.Background(), id)
 			return err

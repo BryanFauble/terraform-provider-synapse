@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // ACL represents a Synapse entity Access Control List.
@@ -87,10 +88,46 @@ func (c *Client) DeleteACL(ctx context.Context, entityID string) error {
 	return c.do(ctx, http.MethodDelete, reqPath("/entity/{id}/acl", asEntityID(entityID)), nil, nil)
 }
 
+// RemoveACL undoes an entity's ACL when the authoritative synapse_acl
+// resource is destroyed. A project must always have its own ACL, so it is
+// reset to the caller as its only administrator. Any other entity's local ACL
+// is deleted, so the entity inherits its parent's ACL again.
+//
+// Whether the entity is a project is decided from its concrete type, never
+// from how Synapse answers the delete: a folder whose ACL Synapse refuses to
+// delete (for example with a 403 because the caller lacks permission) returns
+// that error and its ACL is left unchanged, rather than being reset.
+func (c *Client) RemoveACL(ctx context.Context, entityID string) error {
+	entity, err := c.GetEntity(ctx, entityID)
+	if err != nil {
+		return err
+	}
+	if entity.ConcreteType == ProjectConcreteType {
+		if err := c.ResetACLToCurrentUser(ctx, entityID); err != nil {
+			return fmt.Errorf("resetting the ACL of project %s to only the caller: %w", entityID, err)
+		}
+		return nil
+	}
+	if err := c.DeleteACL(ctx, entityID); err != nil {
+		return fmt.Errorf("deleting the local ACL of %s (%s), which was left unchanged: %w",
+			entityID, shortConcreteType(entity.ConcreteType), err)
+	}
+	return nil
+}
+
+// shortConcreteType turns "org.sagebionetworks.repo.model.Folder" into "Folder".
+func shortConcreteType(concreteType string) string {
+	if i := strings.LastIndex(concreteType, "."); i >= 0 {
+		return concreteType[i+1:]
+	}
+	return concreteType
+}
+
 // ResetACLToCurrentUser replaces the entity's ACL with a single entry granting
-// full admin to the currently authenticated user. Used when destroying a project
-// ACL resource — projects can't lose their ACL, so we reset it to a safe minimal
-// state instead, removing any team or other principal references.
+// full admin to the currently authenticated user. RemoveACL uses it when the
+// ACL of a project is destroyed: projects can't lose their ACL, so it is reset
+// to a safe minimal state instead, removing any team or other principal
+// references. Callers must check that the entity is a project first.
 func (c *Client) ResetACLToCurrentUser(ctx context.Context, entityID string) error {
 	if err := ValidateEntityID(entityID); err != nil {
 		return err

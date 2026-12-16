@@ -181,3 +181,65 @@ resource "synapse_acl" "acl" {
 		},
 	})
 }
+
+// Destroy tells a project, whose ACL is reset to the caller, from a folder,
+// whose local ACL is deleted, by the entity's type. A 403 from deleting a
+// folder's ACL used to be taken to mean "this is a project", so the folder's
+// ACL was reset to the caller alone.
+func TestACLResourceDestroyDetectsProjectsByType(t *testing.T) {
+	fake := newFakeSynapse(t)
+	var projectID, folderID string
+	me := testACLEntry("data.synapse_user_profile.me.id", coreTestAdminAccess)
+	team := testACLEntry("synapse_team.t.id", `["READ"]`)
+	projectACL := testACLBlocks("synapse_project.p.id", me, team)
+	folderACL := `
+resource "synapse_acl" "folder" {
+  entity_id = synapse_folder.f.id
+` + me + team + `
+}
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testACLConfig(projectACL + folderACL),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					coreTestCaptureID("synapse_project.p", &projectID),
+					coreTestCaptureID("synapse_folder.f", &folderID),
+					coreTestCheckLocalACL(fake, "synapse_folder.f", "synapse_team.t", []string{coreTestAdmin, "team=READ"}),
+				),
+			},
+			// Synapse refuses to delete the folder's ACL: the destroy fails
+			// and the ACL is not reset.
+			{
+				PreConfig:   func() { fake.ForbidACLDelete(folderID, true) },
+				Config:      testACLConfig(projectACL),
+				ExpectError: regexp.MustCompile(`Error removing the Synapse ACL of syn`),
+			},
+			{
+				PreConfig: func() {
+					acl := fake.LocalACL(folderID)
+					if acl == nil || len(acl.ResourceAccess) != 2 {
+						t.Errorf("after the refused delete, folder ACL = %+v, want it unchanged with the team", acl)
+					}
+					fake.ForbidACLDelete(folderID, false)
+				},
+				Config: testACLConfig(""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					coreTestCheckLocalACL(fake, "synapse_folder.f", "", nil),
+					coreTestCheckLocalACL(fake, "synapse_project.p", "", []string{coreTestAdmin}),
+					func(*terraform.State) error {
+						if got := fake.RequestsTo("DELETE", "/repo/v1/entity/"+projectID+"/acl"); len(got) != 0 {
+							return fmt.Errorf("asked Synapse to delete the project's ACL %d times; a project is known by its type", len(got))
+						}
+						if got := fake.RequestsTo("DELETE", "/repo/v1/entity/"+folderID+"/acl"); len(got) != 2 {
+							return fmt.Errorf("deleted the folder's ACL %d times, want 2 (refused, then done)", len(got))
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
