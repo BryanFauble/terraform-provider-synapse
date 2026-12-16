@@ -111,6 +111,8 @@ More examples are in [`examples/`](examples), including Terraform translations o
 | `synapse_record_set` | A record set whose CSV is seeded with a schema's columns. |
 | `synapse_schema_entity_view` | An entity view of a folder with one column per schema property. |
 | `synapse_curation_task` | A file-based or record-based metadata curation task. |
+| `synapse_storage_location` | An external S3 storage location owned by the caller. Synapse cannot delete one, so destroying it only removes it from the state. |
+| `synapse_upload_destination` | The storage locations files uploaded into a project or folder go to. |
 
 | Data source | Description |
 |---|---|
@@ -202,7 +204,8 @@ terraform import synapse_project.study syn12345678
 | --- | --- |
 | `synapse_project`, `synapse_folder`, `synapse_record_set`, `synapse_schema_entity_view` | Synapse ID, e.g. `syn12345678` |
 | `synapse_team` | Team ID, e.g. `3412345` |
-| `synapse_acl_grants`, `synapse_schema_binding` | Synapse ID of the entity |
+| `synapse_acl_grants`, `synapse_schema_binding`, `synapse_upload_destination` | Synapse ID of the entity |
+| `synapse_storage_location` | Storage location ID, e.g. `12345` |
 | `synapse_schema_organization` | Organization name, e.g. `example.org` |
 | `synapse_json_schema` | Versioned schema URI, e.g. `example.org-Biospecimen-1.0.0` |
 | `synapse_curation_task` | Task ID, e.g. `1234` |
