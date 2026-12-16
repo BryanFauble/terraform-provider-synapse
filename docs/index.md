@@ -26,9 +26,12 @@ terraform {
 provider "synapse" {
   auth_token = var.synapse_auth_token
 
-  # Work against Synapse staging (https://staging.synapse.org) instead of
-  # production; SYNAPSE_STAGING=1 does the same. Staging is a copy of
-  # production, so keep the state of staging and production apart.
+  # use_staging = true works against Synapse staging
+  # (https://staging.synapse.org) and false against production, whatever the
+  # environment says. Left null (the default), SYNAPSE_REPO_ENDPOINT and
+  # SYNAPSE_FILE_ENDPOINT apply, then SYNAPSE_STAGING=1, then production.
+  # Staging is a copy of production, so keep the state of staging and
+  # production apart.
   staging = var.use_staging
 }
 
@@ -40,9 +43,10 @@ variable "synapse_auth_token" {
 }
 
 variable "use_staging" {
-  description = "Use Synapse staging instead of production"
+  description = "Use Synapse staging (true) or production (false). Null leaves the choice to the environment, e.g. SYNAPSE_STAGING=1."
   type        = bool
-  default     = false
+  default     = null
+  nullable    = true
 }
 ```
 
@@ -52,6 +56,6 @@ variable "use_staging" {
 ### Optional
 
 - `auth_token` (String, Sensitive) Synapse personal access token. Defaults to the `SYNAPSE_AUTH_TOKEN` environment variable, then to `authtoken` in the `[authentication]` section of `~/.synapseConfig`.
-- `file_endpoint` (String) Override the file service URL, e.g. `https://file-prod.prod.sagebase.org/file/v1`. Defaults to the `SYNAPSE_FILE_ENDPOINT` environment variable, then to production or staging.
-- `repo_endpoint` (String) Override the repository service URL, e.g. `https://repo-prod.prod.sagebase.org/repo/v1`. Defaults to the `SYNAPSE_REPO_ENDPOINT` environment variable, then to production or staging.
-- `staging` (Boolean) Send every request to Synapse staging (`https://staging.synapse.org`) instead of production. Defaults to the `SYNAPSE_STAGING` environment variable (`1`, `true` or `yes`). Staging is a copy of production, so the same Synapse IDs exist in both: keep the state of staging and production configurations apart.
+- `file_endpoint` (String) Override the file service URL, e.g. `https://file-prod.prod.sagebase.org/file/v1`. It beats `staging`. When unset, `staging` decides if it is set; otherwise the URL defaults to the `SYNAPSE_FILE_ENDPOINT` environment variable, then to staging if `SYNAPSE_STAGING` is set, then to production. Set `repo_endpoint` too: overriding only one of the two is an error. The auth token is sent to this URL, so it must use `https`, except on a loopback host (`localhost`, `127.0.0.0/8`, `::1`), and a host outside `sagebase.org` and `synapse.org` gets a warning.
+- `repo_endpoint` (String) Override the repository service URL, e.g. `https://repo-prod.prod.sagebase.org/repo/v1`. It beats `staging`. When unset, `staging` decides if it is set; otherwise the URL defaults to the `SYNAPSE_REPO_ENDPOINT` environment variable, then to staging if `SYNAPSE_STAGING` is set, then to production. Set `file_endpoint` too: overriding only one of the two is an error. The auth token is sent to this URL, so it must use `https`, except on a loopback host (`localhost`, `127.0.0.0/8`, `::1`), and a host outside `sagebase.org` and `synapse.org` gets a warning.
+- `staging` (Boolean) Send every request to Synapse staging (`https://staging.synapse.org`) instead of production. When set, it beats the environment: `staging = false` means production even if `SYNAPSE_REPO_ENDPOINT`, `SYNAPSE_FILE_ENDPOINT` or `SYNAPSE_STAGING` is set. When null, those endpoint variables apply, then `SYNAPSE_STAGING` (`1`, `true` or `yes`), then production. `repo_endpoint` and `file_endpoint` beat it. Staging is a copy of production, so the same Synapse IDs exist in both: keep the state of staging and production configurations apart.

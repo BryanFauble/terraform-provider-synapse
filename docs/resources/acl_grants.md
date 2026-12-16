@@ -5,7 +5,9 @@ subcategory: ""
 description: |-
   Grants permissions on a project or folder to specific principals, without taking over the rest of its ACL.
   Unlike synapse_acl, which replaces the whole ACL, this resource manages only the principals in its grant blocks. Other entries, such as the creator's administrator access, are left alone, so you cannot lock yourself out.
-  If the entity inherits its permissions, the inherited ACL is first copied down to the entity so nobody loses access. Destroying the resource then restores inheritance; otherwise it removes only its own principals.
+  If the entity inherits its permissions, the inherited ACL is first copied down to the entity so nobody loses access.
+  ~> The copy freezes the inherited entries. From then on the entity has its own ACL, and later changes to the project's (or parent folder's) ACL no longer reach it: removing a user or team from the project, for example, does not remove them from the entity.
+  Destroying the resource removes its own principals from the ACL. If the resource created the local ACL by copying it down, destroying it also deletes the local ACL to restore inheritance, but only if the entries for every other principal are still exactly what the entity would inherit, principal by principal and access type by access type; the resource's own principals then get whatever the inherited ACL gives them. If any other entry differs, for example because someone removed AUTHENTICATED_USERS from the copy by hand or the project's ACL changed since, restoring inheritance could widen access. The local ACL is then kept, without the resource's principals, and Terraform shows a warning saying why. If the resource did not create the local ACL, destroying it only removes its own principals.
   Use at most one synapse_acl_grants per entity, and do not combine it with synapse_acl on the same entity.
 ---
 
@@ -15,7 +17,11 @@ Grants permissions on a project or folder to specific principals, without taking
 
 Unlike `synapse_acl`, which replaces the whole ACL, this resource manages only the principals in its `grant` blocks. Other entries, such as the creator's administrator access, are left alone, so you cannot lock yourself out.
 
-If the entity inherits its permissions, the inherited ACL is first copied down to the entity so nobody loses access. Destroying the resource then restores inheritance; otherwise it removes only its own principals.
+If the entity inherits its permissions, the inherited ACL is first copied down to the entity so nobody loses access.
+
+~> **The copy freezes the inherited entries.** From then on the entity has its own ACL, and later changes to the project's (or parent folder's) ACL no longer reach it: removing a user or team from the project, for example, does not remove them from the entity.
+
+Destroying the resource removes its own principals from the ACL. If the resource created the local ACL by copying it down, destroying it also deletes the local ACL to restore inheritance, but only if the entries for every other principal are still exactly what the entity would inherit, principal by principal and access type by access type; the resource's own principals then get whatever the inherited ACL gives them. If any other entry differs, for example because someone removed `AUTHENTICATED_USERS` from the copy by hand or the project's ACL changed since, restoring inheritance could widen access. The local ACL is then kept, without the resource's principals, and Terraform shows a warning saying why. If the resource did not create the local ACL, destroying it only removes its own principals.
 
 Use at most one `synapse_acl_grants` per entity, and do not combine it with `synapse_acl` on the same entity.
 
@@ -35,10 +41,22 @@ resource "synapse_team" "data_scientists" {
   name = "Example Data Scientists"
 }
 
+resource "synapse_team" "reviewers" {
+  name = "Example Reviewers"
+}
+
 # Grants access to the listed principals only. Everyone else's access, such as
-# the creator's administrator access, is left alone. The folder inherits its
-# permissions from the project, so the inherited ACL is copied down first;
-# destroying this resource restores inheritance.
+# the creator's administrator access, is left alone.
+#
+# The folder inherits its permissions from the project, so the project's ACL is
+# copied down to the folder first. From then on the folder has its own ACL, and
+# later changes to the project's ACL no longer reach it. Destroying this
+# resource removes the teams and restores inheritance, unless the folder's
+# other entries no longer match the project's ACL: then the folder keeps its
+# own ACL and Terraform shows a warning.
+#
+# Grant teams rather than AUTHENTICATED_USERS, which is every registered
+# Synapse user, or PUBLIC, which is anyone.
 resource "synapse_acl_grants" "raw_data" {
   entity_id = synapse_folder.raw_data.id
 
@@ -47,8 +65,9 @@ resource "synapse_acl_grants" "raw_data" {
     access_type  = ["READ", "DOWNLOAD"]
   }
 
+  # Reviewers see the files and their annotations but cannot download them.
   grant {
-    principal_id = "AUTHENTICATED_USERS"
+    principal_id = synapse_team.reviewers.id
     access_type  = ["READ"]
   }
 }
