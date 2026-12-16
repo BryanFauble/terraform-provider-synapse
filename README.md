@@ -40,7 +40,7 @@ Set `staging = true` in the provider block, or `SYNAPSE_STAGING=1`, to send ever
 
 Staging is a copy of production, so the same Synapse IDs exist in both. Keep the state of a staging configuration and a production configuration apart (separate directories, workspaces or backends): state made against one does not describe the other.
 
-`repo_endpoint` and `file_endpoint` (or `SYNAPSE_REPO_ENDPOINT` and `SYNAPSE_FILE_ENDPOINT`) override the service URLs outright.
+`repo_endpoint` and `file_endpoint` (or `SYNAPSE_REPO_ENDPOINT` and `SYNAPSE_FILE_ENDPOINT`) override the service URLs. Settings in the provider block beat environment variables, in this order: `repo_endpoint`/`file_endpoint`, then `staging`, then the endpoint variables, then `SYNAPSE_STAGING`, then production. So `staging = false` in the provider block means production even when `SYNAPSE_STAGING=1` is set; leave `staging` unset (null) to let the environment decide. Set both endpoints when you override them, and use `https` (plain `http` is accepted only for `localhost`): the auth token is sent to them.
 
 ## Usage
 

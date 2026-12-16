@@ -232,7 +232,8 @@ func checkEndpoints(repo, file endpoint) diag.Diagnostics {
 				"%s (from %s) is %s. The Synapse auth token is sent to it, so it must use https; plain http "+
 					"is accepted only for a loopback host (localhost, 127.0.0.0/8, ::1).", e.attribute, e.source, e))))
 		}
-		if !isSynapseHost(host) {
+		// A loopback endpoint is a local test server, not somewhere a token leaks to.
+		if !isSynapseHost(host) && !isLoopbackHost(host) {
 			diags.Append(e.diagnostic(diag.NewWarningDiagnostic("Synapse endpoint outside Synapse", fmt.Sprintf(
 				"%s (from %s) is %s, whose host is not under sagebase.org or synapse.org. Your Synapse auth "+
 					"token is sent to it: use it only if you trust that host.", e.attribute, e.source, e))))
