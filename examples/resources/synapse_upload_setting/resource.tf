@@ -8,9 +8,9 @@ resource "synapse_storage_location" "raw_data" {
 }
 
 # Files uploaded into the project go to the bucket.
-resource "synapse_upload_destination" "study" {
+resource "synapse_upload_setting" "study" {
   entity_id = synapse_project.study.id
-  locations = [synapse_storage_location.raw_data.storage_location_id]
+  locations = [synapse_storage_location.raw_data.id]
 }
 
 resource "synapse_folder" "sequencing" {
@@ -24,9 +24,9 @@ resource "synapse_storage_location" "sts" {
   sts_enabled = true
 }
 
-# A folder can have its own upload destination. An STS location must be its
-# only location, set while the folder is empty.
-resource "synapse_upload_destination" "sequencing" {
+# A folder can have its own upload setting. An STS location must be its only
+# location, set while the folder is empty.
+resource "synapse_upload_setting" "sequencing" {
   entity_id = synapse_folder.sequencing.id
-  locations = [synapse_storage_location.sts.storage_location_id]
+  locations = [synapse_storage_location.sts.id]
 }

@@ -14,22 +14,24 @@ const (
 
 // StorageLocation is a storage location setting: where in an external S3
 // bucket uploaded files go. Only its creator can read it or use it in an
-// upload destination.
+// upload setting.
 type StorageLocation struct {
 	ConcreteType      string     `json:"concreteType"`
 	StorageLocationID int64      `json:"storageLocationId,omitempty"`
 	UploadType        string     `json:"uploadType,omitempty"`
 	Bucket            string     `json:"bucket,omitempty"`
 	BaseKey           string     `json:"baseKey,omitempty"`
-	StsEnabled        bool       `json:"stsEnabled,omitempty"`
+	StsEnabled        bool       `json:"stsEnabled"`
 	CreatedBy         FlexString `json:"createdBy,omitempty"`
 }
 
 // CreateExternalS3StorageLocation creates an external S3 storage location.
 // Synapse checks that the bucket's owner.txt lists the caller. If the caller
 // already has a location with identical settings, Synapse returns that one,
-// with its ID. A false stsEnabled and an empty baseKey are left out of the
-// request, so a location created without them is identical.
+// with its ID. Synapse compares the request's JSON field by field, so the
+// request has the fields that the Synapse Python client's
+// create_s3_storage_location and the web UI send: stsEnabled always, baseKey
+// only when it is set, and no endpointUrl.
 func (c *Client) CreateExternalS3StorageLocation(ctx context.Context, bucket, baseKey string, stsEnabled bool) (*StorageLocation, error) {
 	body := &StorageLocation{
 		ConcreteType: ExternalS3StorageLocationConcreteType,

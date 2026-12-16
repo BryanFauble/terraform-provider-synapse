@@ -12,7 +12,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -35,12 +34,11 @@ type StorageLocationResource struct {
 }
 
 type StorageLocationResourceModel struct {
-	ID                types.String `tfsdk:"id"`
-	Bucket            types.String `tfsdk:"bucket"`
-	BaseKey           types.String `tfsdk:"base_key"`
-	StsEnabled        types.Bool   `tfsdk:"sts_enabled"`
-	StorageLocationID types.Int64  `tfsdk:"storage_location_id"`
-	CreatedBy         types.String `tfsdk:"created_by"`
+	ID         types.String `tfsdk:"id"`
+	Bucket     types.String `tfsdk:"bucket"`
+	BaseKey    types.String `tfsdk:"base_key"`
+	StsEnabled types.Bool   `tfsdk:"sts_enabled"`
+	CreatedBy  types.String `tfsdk:"created_by"`
 }
 
 // Synapse strips slashes and whitespace from both ends of a base key, so a
@@ -53,19 +51,22 @@ func (r *StorageLocationResource) Metadata(ctx context.Context, req resource.Met
 
 func (r *StorageLocationResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages an external S3 storage location owned by the caller. Use its ID in a " +
-			"`synapse_upload_destination` to make a project or folder upload to the bucket.\n\n" +
+		MarkdownDescription: "Manages an external S3 storage location owned by the caller. List its `id` in a " +
+			"`synapse_upload_setting` to make a project or folder upload to the bucket.\n\n" +
 			"Synapse checks that the bucket has an `owner.txt` (under `base_key`, if set) that lists the caller " +
 			"by user ID, user name or email, or a team the caller is in. Creating a location identical to one " +
-			"the caller already has returns the existing location and its ID, so a location made earlier, by " +
-			"hand or by a script, is reused. Storage locations cannot change, so changing any argument creates " +
-			"a new location. Only the creator can read a storage location, so the provider must be " +
-			"authenticated as its creator.\n\n" +
+			"the caller already has returns the existing location and its ID. Synapse compares every field of " +
+			"the request, and this resource sends the same fields as the Synapse Python client's " +
+			"`create_s3_storage_location` and the web UI, so a location the caller made with either is reused " +
+			"when its settings match. The Python client's `StorageLocation` model also sends `endpointUrl`, and " +
+			"some scripts leave out `stsEnabled`; a location made that way is not reused, and a new one is " +
+			"created. Storage locations cannot change, so changing any argument creates a new location. Only " +
+			"the creator can read a storage location, so the provider must be authenticated as its creator.\n\n" +
 			"Synapse cannot delete a storage location: destroying this resource only removes it from the " +
-			"Terraform state, and the location stays in Synapse, unused once no upload destination lists it.",
+			"Terraform state, and the location stays in Synapse, unused once no upload setting lists it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				MarkdownDescription: "The storage location ID, as a string.",
+				MarkdownDescription: "The numeric storage location ID.",
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
@@ -90,11 +91,6 @@ func (r *StorageLocationResource) Schema(ctx context.Context, req resource.Schem
 				Computed:      true,
 				Default:       booldefault.StaticBool(false),
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
-			},
-			"storage_location_id": schema.Int64Attribute{
-				MarkdownDescription: "The storage location ID, as a number.",
-				Computed:            true,
-				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"created_by": schema.StringAttribute{
 				MarkdownDescription: "Synapse user ID of the location's creator, the only user who can read it.",
@@ -193,7 +189,6 @@ func (r *StorageLocationResource) ImportState(ctx context.Context, req resource.
 
 func storageLocationToState(l *synapse.StorageLocation, m *StorageLocationResourceModel) {
 	m.ID = types.StringValue(strconv.FormatInt(l.StorageLocationID, 10))
-	m.StorageLocationID = types.Int64Value(l.StorageLocationID)
 	m.Bucket = types.StringValue(l.Bucket)
 	m.BaseKey = stringOrNull(l.BaseKey)
 	m.StsEnabled = types.BoolValue(l.StsEnabled)

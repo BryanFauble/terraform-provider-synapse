@@ -7,7 +7,10 @@ import (
 	"testing"
 )
 
-func TestCreateStorageLocationLeavesOutFalseAndEmptyFields(t *testing.T) {
+// The request must match the Synapse Python client's
+// create_s3_storage_location, which always sends stsEnabled, so that a
+// location it made is reused.
+func TestCreateStorageLocationSendsStsEnabledAndLeavesOutEmptyBaseKey(t *testing.T) {
 	s := newTestServer(t)
 	s.handle("POST /repo/v1/storageLocation", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 201, map[string]interface{}{"storageLocationId": 7, "bucket": "b", "createdBy": 1000})
@@ -26,7 +29,7 @@ func TestCreateStorageLocationLeavesOutFalseAndEmptyFields(t *testing.T) {
 
 	posts := s.find("POST", "/repo/v1/storageLocation")
 	wants := []map[string]interface{}{
-		{"concreteType": ExternalS3StorageLocationConcreteType, "uploadType": "S3", "bucket": "b"},
+		{"concreteType": ExternalS3StorageLocationConcreteType, "uploadType": "S3", "bucket": "b", "stsEnabled": false},
 		{"concreteType": ExternalS3StorageLocationConcreteType, "uploadType": "S3", "bucket": "b", "baseKey": "raw", "stsEnabled": true},
 	}
 	for i, want := range wants {

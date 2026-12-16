@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -14,15 +15,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-// testUploadDestinationConfig sets the upload destination of target (p for
-// the project, f for the folder) to locations, such as "a, b". With an
-// empty target it leaves the upload destination out.
-func testUploadDestinationConfig(target, locations string) string {
+// testUploadSettingConfig sets the upload setting of target (p for the
+// project, f for the folder) to locations, such as "a, b". With an empty
+// target it leaves the upload setting out.
+func testUploadSettingConfig(target, locations string) string {
 	dest := ""
 	if target != "" {
 		entity := map[string]string{"p": "synapse_project.p", "f": "synapse_folder.f"}[target]
 		dest = fmt.Sprintf(`
-resource "synapse_upload_destination" "test" {
+resource "synapse_upload_setting" "test" {
   entity_id = %s.id
   locations = [%s]
 }
@@ -32,7 +33,7 @@ resource "synapse_upload_destination" "test" {
 provider "synapse" {}
 
 resource "synapse_project" "p" {
-  name = "Upload Destination Test Project"
+  name = "Upload Setting Test Project"
 }
 
 resource "synapse_folder" "f" {
@@ -49,8 +50,8 @@ resource "synapse_storage_location" "b" {
 }
 
 locals {
-  a = synapse_storage_location.a.storage_location_id
-  b = synapse_storage_location.b.storage_location_id
+  a = synapse_storage_location.a.id
+  b = synapse_storage_location.b.id
 }
 ` + dest
 }
@@ -97,9 +98,9 @@ func uploadTestCheckNoSetting(fake *fakeSynapse, entityAddr string) resource.Tes
 	}
 }
 
-func TestUploadDestinationResource(t *testing.T) {
+func TestUploadSettingResource(t *testing.T) {
 	fake := newFakeSynapse(t)
-	const addr = "synapse_upload_destination.test"
+	const addr = "synapse_upload_setting.test"
 	var projectID, folderID string
 
 	resource.UnitTest(t, resource.TestCase{
@@ -114,19 +115,19 @@ func TestUploadDestinationResource(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: testUploadDestinationConfig("p", "local.a, local.b"),
+				Config: testUploadSettingConfig("p", "local.a, local.b"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					coreTestCaptureID("synapse_project.p", &projectID),
 					coreTestCaptureID("synapse_folder.f", &folderID),
 					resource.TestCheckResourceAttrPair(addr, "id", "synapse_project.p", "id"),
-					resource.TestCheckResourceAttrPair(addr, "locations.0", "synapse_storage_location.a", "storage_location_id"),
-					resource.TestCheckResourceAttrPair(addr, "locations.1", "synapse_storage_location.b", "storage_location_id"),
+					resource.TestCheckResourceAttrPair(addr, "locations.0", "synapse_storage_location.a", "id"),
+					resource.TestCheckResourceAttrPair(addr, "locations.1", "synapse_storage_location.b", "id"),
 					uploadTestCheckLocations(fake, "synapse_project.p", "a", "b"),
 				),
 			},
 			// Reordering updates the setting in place and keeps the order.
 			{
-				Config: testUploadDestinationConfig("p", "local.b, local.a"),
+				Config: testUploadSettingConfig("p", "local.b, local.a"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)},
 				},
@@ -146,7 +147,7 @@ func TestUploadDestinationResource(t *testing.T) {
 				Check:              resource.TestCheckResourceAttr(addr, "locations.#", "0"),
 			},
 			{
-				Config: testUploadDestinationConfig("p", "local.b, local.a"),
+				Config: testUploadSettingConfig("p", "local.b, local.a"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)},
 				},
@@ -155,7 +156,7 @@ func TestUploadDestinationResource(t *testing.T) {
 			// Moving it to the folder replaces it: the project's setting is
 			// deleted and the folder gets its own.
 			{
-				Config: testUploadDestinationConfig("f", "local.a"),
+				Config: testUploadSettingConfig("f", "local.a"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace)},
 				},
@@ -177,7 +178,7 @@ func TestUploadDestinationResource(t *testing.T) {
 					defer fake.mu.Unlock()
 					fake.deleteEntity(folderID)
 				},
-				Config: testUploadDestinationConfig("f", "local.a"),
+				Config: testUploadSettingConfig("f", "local.a"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreate)},
 				},
@@ -190,7 +191,7 @@ func TestUploadDestinationResource(t *testing.T) {
 	})
 }
 
-func TestUploadDestinationResourceAdoptsExistingSetting(t *testing.T) {
+func TestUploadSettingResourceAdoptsExistingSetting(t *testing.T) {
 	fake := newFakeSynapse(t)
 	var projectID, settingID string
 
@@ -198,7 +199,7 @@ func TestUploadDestinationResourceAdoptsExistingSetting(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testUploadDestinationConfig("", ""),
+				Config: testUploadSettingConfig("", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					coreTestCaptureID("synapse_project.p", &projectID),
 					// The project already uploads somewhere, set outside Terraform.
@@ -210,7 +211,7 @@ func TestUploadDestinationResourceAdoptsExistingSetting(t *testing.T) {
 				),
 			},
 			{
-				Config: testUploadDestinationConfig("p", "local.a"),
+				Config: testUploadSettingConfig("p", "local.a"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					uploadTestCheckLocations(fake, "synapse_project.p", "a"),
 					func(*terraform.State) error {
@@ -228,11 +229,78 @@ func TestUploadDestinationResourceAdoptsExistingSetting(t *testing.T) {
 	})
 }
 
-// TestAccStorageLocationAndUploadDestination needs SYNAPSE_TEST_S3_BUCKET, an
+// A 403 for a container that still exists, as when the caller loses
+// access, is an error: the resource stays in the state.
+func TestUploadSettingResourceForbidden(t *testing.T) {
+	fake := newFakeSynapse(t)
+	config := testUploadSettingConfig("p", "local.a")
+	var projectID string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config, Check: coreTestCaptureID("synapse_project.p", &projectID)},
+			{
+				PreConfig:   func() { fake.ForbidUploadSetting(projectID, true) },
+				Config:      config,
+				ExpectError: regexp.MustCompile(`Error reading the upload setting of syn\d+`),
+			},
+			{
+				PreConfig: func() { fake.ForbidUploadSetting(projectID, false) },
+				Config:    config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// Destroying without a refresh reaches Delete after the folder is gone,
+// which then succeeds.
+func TestUploadSettingResourceDeleteAfterFolderGone(t *testing.T) {
+	fake := newFakeSynapse(t)
+	config := testUploadSettingConfig("f", "local.a")
+	var folderID string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		AdditionalCLIOptions:     &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: true}},
+		Steps: []resource.TestStep{
+			{Config: config, Check: coreTestCaptureID("synapse_folder.f", &folderID)},
+			{
+				PreConfig: func() {
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					fake.deleteEntity(folderID)
+				},
+				Config:  config,
+				Destroy: true,
+			},
+		},
+	})
+}
+
+// Every location must be a numeric storage location ID.
+func TestUploadSettingResourceRejectsNonNumericLocations(t *testing.T) {
+	newFakeSynapse(t)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      testUploadSettingConfig("p", `local.a, "syn123"`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)locations = \[local\.a, "syn123"\].*"syn123"\s+is\s+not\s+a\s+storage\s+location\s+ID`),
+			},
+		},
+	})
+}
+
+// TestAccStorageLocationAndUploadSetting needs SYNAPSE_TEST_S3_BUCKET, an
 // S3 bucket whose owner.txt lists the caller. Synapse cannot delete storage
 // locations, so the location stays after the test; later runs get the same
 // one back.
-func TestAccStorageLocationAndUploadDestination(t *testing.T) {
+func TestAccStorageLocationAndUploadSetting(t *testing.T) {
 	c := liveClient(t)
 	bucket := os.Getenv("SYNAPSE_TEST_S3_BUCKET")
 	if bucket == "" {
@@ -243,9 +311,9 @@ func TestAccStorageLocationAndUploadDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const addr = "synapse_upload_destination.test"
+	const addr = "synapse_upload_setting.test"
 	// Project names are global in Synapse.
-	name := "TF Acceptance Upload Destination " + liveRunID()
+	name := "TF Acceptance Upload Setting " + liveRunID()
 	config := func(entity string) string {
 		return fmt.Sprintf(`
 provider "synapse" {}
@@ -269,9 +337,9 @@ resource "synapse_storage_location" "again" {
   depends_on = [synapse_storage_location.s3]
 }
 
-resource "synapse_upload_destination" "test" {
+resource "synapse_upload_setting" "test" {
   entity_id = %s.id
-  locations = [synapse_storage_location.s3.storage_location_id]
+  locations = [synapse_storage_location.s3.id]
 }
 `, name, bucket, bucket, entity)
 	}
@@ -283,7 +351,7 @@ resource "synapse_upload_destination" "test" {
 			if err != nil {
 				return err
 			}
-			location, err := stateAttr(s, "synapse_storage_location.s3", "storage_location_id")
+			location, err := stateAttr(s, "synapse_storage_location.s3", "id")
 			if err != nil {
 				return err
 			}
@@ -300,7 +368,7 @@ resource "synapse_upload_destination" "test" {
 			return nil
 		}
 	}
-	var projectID string
+	var projectID, folderID string
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -329,9 +397,23 @@ resource "synapse_upload_destination" "test" {
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionReplace)},
 				},
 				Check: resource.ComposeAggregateTestCheckFunc(
+					coreTestCaptureID("synapse_folder.f", &folderID),
 					liveLocations("synapse_folder.f", true),
 					liveLocations("synapse_project.p", false),
 				),
+			},
+			// A folder trashed outside Terraform reads as gone, with its setting.
+			{
+				PreConfig: func() {
+					if err := c.DeleteEntity(ctx, folderID); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: config("synapse_folder.f"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreate)},
+				},
+				Check: liveLocations("synapse_folder.f", true),
 			},
 		},
 	})

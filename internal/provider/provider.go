@@ -284,7 +284,7 @@ func (p *SynapseProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewSchemaEntityViewResource,
 		NewCurationTaskResource,
 		NewStorageLocationResource,
-		NewUploadDestinationResource,
+		NewUploadSettingResource,
 	}
 }
 

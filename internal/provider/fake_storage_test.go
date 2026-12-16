@@ -15,6 +15,9 @@ type fakeStorageState struct {
 	caller    string
 	locations map[int64]map[string]interface{}
 	settings  map[string]map[string]interface{} // entity ID -> upload setting
+	// forbidSettings makes reading these entities' upload settings answer
+	// 403 while the entities exist, as when the caller loses access.
+	forbidSettings map[string]bool
 	// rejectBucket makes creating a location in this bucket fail as Synapse
 	// does when owner.txt does not list the caller.
 	rejectBucket string
@@ -88,6 +91,14 @@ func (f *fakeSynapse) RejectBucket(bucket string) {
 	f.storage.rejectBucket = bucket
 }
 
+// ForbidUploadSetting makes reading an existing entity's upload setting
+// answer 403, or with false lets it be read again.
+func (f *fakeSynapse) ForbidUploadSetting(entityID string, forbid bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.storage.forbidSettings[entityID] = forbid
+}
+
 // UploadLocations returns the locations of an entity's own upload setting,
 // and whether it has one.
 func (f *fakeSynapse) UploadLocations(entityID string) ([]int64, bool) {
@@ -135,9 +146,10 @@ func fakeLocations(setting map[string]interface{}) []int64 {
 
 func (f *fakeSynapse) registerStorage(mux *http.ServeMux) {
 	f.storage = &fakeStorageState{
-		caller:    fakeUserID,
-		locations: map[int64]map[string]interface{}{},
-		settings:  map[string]map[string]interface{}{},
+		caller:         fakeUserID,
+		locations:      map[int64]map[string]interface{}{},
+		settings:       map[string]map[string]interface{}{},
+		forbidSettings: map[string]bool{},
 	}
 
 	mux.HandleFunc("POST /repo/v1/storageLocation", func(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +183,7 @@ func (f *fakeSynapse) registerStorage(mux *http.ServeMux) {
 	// Like Synapse, a missing entity gets a 403 and no setting an empty 200.
 	mux.HandleFunc("GET /repo/v1/projectSettings/{id}/type/upload", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if _, ok := f.entities[id]; !ok {
+		if _, ok := f.entities[id]; !ok || f.storage.forbidSettings[id] {
 			writeFakeError(w, http.StatusForbidden, "The current user does not have READ access on the project "+id+".")
 			return
 		}

@@ -23,17 +23,6 @@ resource "synapse_storage_location" "test" {
 `, args)
 }
 
-// storageTestCheckID checks that the location's id is want.
-func storageTestCheckID(addr string, want *int64) resource.TestCheckFunc {
-	return func(s *terraform.State) error {
-		id := strconv.FormatInt(*want, 10)
-		return resource.ComposeAggregateTestCheckFunc(
-			resource.TestCheckResourceAttr(addr, "id", id),
-			resource.TestCheckResourceAttr(addr, "storage_location_id", id),
-		)(s)
-	}
-}
-
 // storageTestOnlyCreatesAndReads fails if anything but GET or POST was sent
 // for a storage location: Synapse cannot delete one.
 func storageTestOnlyCreatesAndReads(fake *fakeSynapse) error {
@@ -48,12 +37,14 @@ func storageTestOnlyCreatesAndReads(fake *fakeSynapse) error {
 func TestStorageLocationResource(t *testing.T) {
 	fake := newFakeSynapse(t)
 	const addr = "synapse_storage_location.test"
-	// A location the caller made earlier, for example with a script.
+	// A location the caller made earlier with the Synapse Python client,
+	// with the fields its create_s3_storage_location sends.
 	existing := fake.AddStorageLocation(fakeUserID, map[string]interface{}{
 		"concreteType": synapse.ExternalS3StorageLocationConcreteType,
 		"uploadType":   "S3",
 		"bucket":       "my-bucket",
 		"baseKey":      "raw",
+		"stsEnabled":   false,
 	})
 	var sts, otherKey, otherBucket int64
 
@@ -67,13 +58,13 @@ func TestStorageLocationResource(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			// Identical settings get the existing location back. The fake, like
-			// Synapse, matches settings exactly, so this also checks that
-			// sts_enabled = false is left out of the request.
+			// Synapse, matches every field, so this also checks that the request
+			// sends stsEnabled = false as create_s3_storage_location does.
 			{
 				Config: testStorageLocationConfig(`bucket = "my-bucket"
   base_key = "raw"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					storageTestCheckID(addr, &existing),
+					resource.TestCheckResourceAttr(addr, "id", strconv.FormatInt(existing, 10)),
 					resource.TestCheckResourceAttr(addr, "bucket", "my-bucket"),
 					resource.TestCheckResourceAttr(addr, "base_key", "raw"),
 					resource.TestCheckResourceAttr(addr, "sts_enabled", "false"),

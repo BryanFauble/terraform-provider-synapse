@@ -3,18 +3,18 @@
 page_title: "synapse_storage_location Resource - synapse"
 subcategory: ""
 description: |-
-  Manages an external S3 storage location owned by the caller. Use its ID in a synapse_upload_destination to make a project or folder upload to the bucket.
-  Synapse checks that the bucket has an owner.txt (under base_key, if set) that lists the caller by user ID, user name or email, or a team the caller is in. Creating a location identical to one the caller already has returns the existing location and its ID, so a location made earlier, by hand or by a script, is reused. Storage locations cannot change, so changing any argument creates a new location. Only the creator can read a storage location, so the provider must be authenticated as its creator.
-  Synapse cannot delete a storage location: destroying this resource only removes it from the Terraform state, and the location stays in Synapse, unused once no upload destination lists it.
+  Manages an external S3 storage location owned by the caller. List its id in a synapse_upload_setting to make a project or folder upload to the bucket.
+  Synapse checks that the bucket has an owner.txt (under base_key, if set) that lists the caller by user ID, user name or email, or a team the caller is in. Creating a location identical to one the caller already has returns the existing location and its ID. Synapse compares every field of the request, and this resource sends the same fields as the Synapse Python client's create_s3_storage_location and the web UI, so a location the caller made with either is reused when its settings match. The Python client's StorageLocation model also sends endpointUrl, and some scripts leave out stsEnabled; a location made that way is not reused, and a new one is created. Storage locations cannot change, so changing any argument creates a new location. Only the creator can read a storage location, so the provider must be authenticated as its creator.
+  Synapse cannot delete a storage location: destroying this resource only removes it from the Terraform state, and the location stays in Synapse, unused once no upload setting lists it.
 ---
 
 # synapse_storage_location (Resource)
 
-Manages an external S3 storage location owned by the caller. Use its ID in a `synapse_upload_destination` to make a project or folder upload to the bucket.
+Manages an external S3 storage location owned by the caller. List its `id` in a `synapse_upload_setting` to make a project or folder upload to the bucket.
 
-Synapse checks that the bucket has an `owner.txt` (under `base_key`, if set) that lists the caller by user ID, user name or email, or a team the caller is in. Creating a location identical to one the caller already has returns the existing location and its ID, so a location made earlier, by hand or by a script, is reused. Storage locations cannot change, so changing any argument creates a new location. Only the creator can read a storage location, so the provider must be authenticated as its creator.
+Synapse checks that the bucket has an `owner.txt` (under `base_key`, if set) that lists the caller by user ID, user name or email, or a team the caller is in. Creating a location identical to one the caller already has returns the existing location and its ID. Synapse compares every field of the request, and this resource sends the same fields as the Synapse Python client's `create_s3_storage_location` and the web UI, so a location the caller made with either is reused when its settings match. The Python client's `StorageLocation` model also sends `endpointUrl`, and some scripts leave out `stsEnabled`; a location made that way is not reused, and a new one is created. Storage locations cannot change, so changing any argument creates a new location. Only the creator can read a storage location, so the provider must be authenticated as its creator.
 
-Synapse cannot delete a storage location: destroying this resource only removes it from the Terraform state, and the location stays in Synapse, unused once no upload destination lists it.
+Synapse cannot delete a storage location: destroying this resource only removes it from the Terraform state, and the location stays in Synapse, unused once no upload setting lists it.
 
 ## Example Usage
 
@@ -50,8 +50,7 @@ resource "synapse_storage_location" "sts" {
 ### Read-Only
 
 - `created_by` (String) Synapse user ID of the location's creator, the only user who can read it.
-- `id` (String) The storage location ID, as a string.
-- `storage_location_id` (Number) The storage location ID, as a number.
+- `id` (String) The numeric storage location ID.
 
 ## Import
 
