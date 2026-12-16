@@ -154,8 +154,8 @@ func (r *terraformRunner) output(name string) string {
 	return strings.TrimSpace(r.run("output", "-raw", name))
 }
 
-// attr returns an attribute of a resource in the root module's state.
-func (r *terraformRunner) attr(address, attr string) string {
+// id returns the ID of a resource in the root module's state.
+func (r *terraformRunner) id(address string) string {
 	r.t.Helper()
 	var state struct {
 		Values struct {
@@ -172,12 +172,12 @@ func (r *terraformRunner) attr(address, attr string) string {
 	}
 	for _, res := range state.Values.RootModule.Resources {
 		if res.Address == address {
-			if s, ok := res.Values[attr].(string); ok {
+			if s, ok := res.Values["id"].(string); ok {
 				return s
 			}
 		}
 	}
-	r.t.Fatalf("%s.%s is not in the state", address, attr)
+	r.t.Fatalf("%s.id is not in the state", address)
 	return ""
 }
 
@@ -188,16 +188,16 @@ func (r *terraformRunner) write(path, content string) {
 	}
 }
 
-// edit replaces old with new in a file of the working directory.
-func (r *terraformRunner) edit(file, old, new string) {
+// editMain replaces from with to in main.tf of the working directory.
+func (r *terraformRunner) editMain(from, to string) {
 	r.t.Helper()
-	path := filepath.Join(r.dir, file)
+	path := filepath.Join(r.dir, "main.tf")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if !strings.Contains(string(b), old) {
-		r.t.Fatalf("%s does not contain %q", file, old)
+	if !strings.Contains(string(b), from) {
+		r.t.Fatalf("main.tf does not contain %q", from)
 	}
-	r.write(path, strings.Replace(string(b), old, new, 1))
+	r.write(path, strings.Replace(string(b), from, to, 1))
 }

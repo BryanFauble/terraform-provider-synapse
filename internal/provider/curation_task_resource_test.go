@@ -38,10 +38,10 @@ func taskTestConfig(body string) string {
 	return curationTestTaskBase + "\nresource \"synapse_curation_task\" \"t\" {\n" + body + "\n}\n"
 }
 
-// curationTestCheckTask checks the task stored in the fake.
-func curationTestCheckTask(fake *fakeSynapse, name string, check func(task, props map[string]interface{}, s *terraform.State) error) resource.TestCheckFunc {
+// curationTestCheckTask checks the task synapse_curation_task.t stored in the fake.
+func curationTestCheckTask(fake *fakeSynapse, check func(task, props map[string]interface{}, s *terraform.State) error) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		id, err := curationTestAttr(s, name, "id")
+		id, err := curationTestAttr(s, "synapse_curation_task.t", "id")
 		if err != nil {
 			return err
 		}
@@ -95,7 +95,7 @@ func TestCurationTaskResource_fileBased(t *testing.T) {
 					resource.TestCheckResourceAttrPair(name, "file_based.upload_folder_id", "synapse_folder.a", "id"),
 					resource.TestCheckResourceAttrPair(name, "file_based.file_view_id", "synapse_schema_entity_view.v", "id"),
 					resource.TestCheckNoResourceAttr(name, "record_based"),
-					curationTestCheckTask(fake, name, func(task, props map[string]interface{}, s *terraform.State) error {
+					curationTestCheckTask(fake, func(task, props map[string]interface{}, s *terraform.State) error {
 						team, err := curationTestAttr(s, "synapse_team.curators", "id")
 						if err != nil {
 							return err
@@ -127,7 +127,7 @@ func TestCurationTaskResource_fileBased(t *testing.T) {
 					resource.TestCheckResourceAttr(name, "instructions", "Annotate every file."),
 					resource.TestCheckNoResourceAttr(name, "assignee_principal_id"),
 					resource.TestCheckResourceAttr(name, "file_based.suggested_authorization_mode", "SESSION_OWNER"),
-					curationTestCheckTask(fake, name, func(task, props map[string]interface{}, _ *terraform.State) error {
+					curationTestCheckTask(fake, func(task, props map[string]interface{}, _ *terraform.State) error {
 						if _, ok := task["assigneePrincipalId"]; ok {
 							return fmt.Errorf("assignee not removed: %v", task)
 						}
@@ -155,7 +155,7 @@ func TestCurationTaskResource_fileBased(t *testing.T) {
   }`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr(name, "file_based.suggested_authorization_mode"),
-					curationTestCheckTask(fake, name, func(_, props map[string]interface{}, _ *terraform.State) error {
+					curationTestCheckTask(fake, func(_, props map[string]interface{}, _ *terraform.State) error {
 						if _, ok := props["suggestedAuthorizationMode"]; ok {
 							return fmt.Errorf("authorization mode not removed: %v", props)
 						}
@@ -203,7 +203,7 @@ func TestCurationTaskResource_recordBasedAndKindSwitch(t *testing.T) {
 					resource.TestCheckResourceAttrPair(name, "record_based.record_set_id", "synapse_record_set.rs", "id"),
 					resource.TestCheckNoResourceAttr(name, "record_based.suggested_authorization_mode"),
 					resource.TestCheckNoResourceAttr(name, "file_based"),
-					curationTestCheckTask(fake, name, func(_, props map[string]interface{}, _ *terraform.State) error {
+					curationTestCheckTask(fake, func(_, props map[string]interface{}, _ *terraform.State) error {
 						if props["concreteType"] != synapse.RecordBasedMetadataTaskType {
 							return fmt.Errorf("unexpected properties: %v", props)
 						}
@@ -244,7 +244,7 @@ func TestCurationTaskResource_recordBasedAndKindSwitch(t *testing.T) {
 				},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr(name, "record_based"),
-					curationTestCheckTask(fake, name, func(_, props map[string]interface{}, _ *terraform.State) error {
+					curationTestCheckTask(fake, func(_, props map[string]interface{}, _ *terraform.State) error {
 						if props["concreteType"] != synapse.FileBasedMetadataTaskType {
 							return fmt.Errorf("unexpected properties: %v", props)
 						}

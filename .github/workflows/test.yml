@@ -78,5 +78,8 @@ jobs:
       - run: go mod download
       - env:
           TF_ACC: "1"
+          # Live tests create and destroy real resources on Synapse staging.
+          SYNAPSE_AUTH_TOKEN: ${{ secrets.SYNAPSE_AUTH_TOKEN }}
+          SYNAPSE_STAGING: "1"
         run: go test -v -cover ./internal/provider/
         timeout-minutes: 10

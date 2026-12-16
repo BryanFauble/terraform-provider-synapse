@@ -60,7 +60,7 @@ func TestSchemaBindingResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet(addr, "created_on"),
 					func(s *terraform.State) error {
 						folderID = s.RootModule().Resources["synapse_folder.f"].Primary.ID
-						return schemaTestCheckBoundTo(fake, "synapse_folder.f", "test.bind-Thing-2.0.0")(s)
+						return schemaTestCheckBoundTo(fake, "test.bind-Thing-2.0.0")(s)
 					},
 				),
 			},
@@ -90,7 +90,7 @@ func TestSchemaBindingResource(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "schema_uri", "test.bind-Thing-1.0.0"),
 					resource.TestCheckResourceAttr(addr, "bound_schema_uri", "test.bind-Thing-1.0.0"),
-					schemaTestCheckBoundTo(fake, "synapse_folder.f", "test.bind-Thing-1.0.0"),
+					schemaTestCheckBoundTo(fake, "test.bind-Thing-1.0.0"),
 				),
 			},
 			// Import by entity ID.
@@ -106,7 +106,7 @@ func TestSchemaBindingResource(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)},
 				},
-				Check: schemaTestCheckBoundTo(fake, "synapse_folder.f", "test.bind-Thing-1.0.0"),
+				Check: schemaTestCheckBoundTo(fake, "test.bind-Thing-1.0.0"),
 			},
 			// A binding removed outside Terraform is created again.
 			{
@@ -119,7 +119,7 @@ func TestSchemaBindingResource(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionCreate)},
 				},
-				Check: schemaTestCheckBoundTo(fake, "synapse_folder.f", "test.bind-Thing-1.0.0"),
+				Check: schemaTestCheckBoundTo(fake, "test.bind-Thing-1.0.0"),
 			},
 		},
 	})

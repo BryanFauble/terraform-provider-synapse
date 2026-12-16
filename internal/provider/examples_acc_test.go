@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,9 +48,10 @@ func liveClient(t *testing.T) *synapse.Client {
 	})
 }
 
-// liveRunID returns a suffix that makes this run's global names unique.
+// liveRunID returns a suffix that makes this run's global names unique. CI
+// runs the live tests in parallel jobs, so the time alone is not enough.
 func liveRunID() string {
-	return time.Now().UTC().Format("20060102150405")
+	return time.Now().UTC().Format("20060102150405") + fmt.Sprintf("%04d", rand.IntN(10000))
 }
 
 // accessOf returns the sorted permissions of a principal in an ACL.
@@ -87,8 +90,8 @@ func TestAccExampleTemplate(t *testing.T) {
 	run := liveRunID()
 
 	tf := newTerraformRunner(t, "examples/synapseformation/example-template")
-	tf.edit("main.tf", `"Treat AD Data Scientists"`, `"Treat AD Data Scientists `+run+`"`)
-	tf.edit("main.tf", `"Treat AD Longitudinal Study"`, `"Treat AD Longitudinal Study `+run+`"`)
+	tf.editMain(`"Treat AD Data Scientists"`, `"Treat AD Data Scientists `+run+`"`)
+	tf.editMain(`"Treat AD Longitudinal Study"`, `"Treat AD Longitudinal Study `+run+`"`)
 	tf.destroyOnCleanup()
 
 	tf.run("init", "-input=false")
@@ -98,10 +101,10 @@ func TestAccExampleTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team := tf.attr("synapse_team.data_scientists", "id")
-	project := tf.attr("synapse_project.treat_ad_project", "id")
-	mri := tf.attr("synapse_folder.mri", "id")
-	pet := tf.attr("synapse_folder.pet", "id")
+	team := tf.id("synapse_team.data_scientists")
+	project := tf.id("synapse_project.treat_ad_project")
+	mri := tf.id("synapse_folder.mri")
+	pet := tf.id("synapse_folder.pet")
 	t.Logf("project %s, team %s, MRI folder %s", project, team, mri)
 
 	admin := []string{"CHANGE_PERMISSIONS", "CHANGE_SETTINGS", "CREATE", "DELETE", "DOWNLOAD", "MODERATE", "READ", "UPDATE"}
@@ -148,17 +151,17 @@ func TestAccCuratorTemplate(t *testing.T) {
 	org := "tfprovider.run" + run
 
 	tf := newTerraformRunner(t, "examples/synapseformation/curator-template", "modules")
-	tf.edit("main.tf", `"Example Study Curators"`, `"Example Study Curators `+run+`"`)
-	tf.edit("main.tf", `"Example Curation Study"`, `"Example Curation Study `+run+`"`)
-	tf.edit("main.tf", `name = "example.org"`, `name = "`+org+`"`)
+	tf.editMain(`"Example Study Curators"`, `"Example Study Curators `+run+`"`)
+	tf.editMain(`"Example Curation Study"`, `"Example Curation Study `+run+`"`)
+	tf.editMain(`name = "example.org"`, `name = "`+org+`"`)
 	tf.destroyOnCleanup()
 
 	tf.run("init", "-input=false")
 	tf.run("apply", "-input=false", "-auto-approve")
 
-	project := tf.attr("synapse_project.study_project", "id")
-	team := tf.attr("synapse_team.curators", "id")
-	rawData := tf.attr("synapse_folder.raw_data", "id")
+	project := tf.id("synapse_project.study_project")
+	team := tf.id("synapse_team.curators")
+	rawData := tf.id("synapse_folder.raw_data")
 	recordSet := tf.output("biospecimen_record_set_id")
 	oldView := tf.output("raw_data_view_id")
 	t.Logf("project %s, organization %s, view %s, record set %s", project, org, oldView, recordSet)
@@ -224,7 +227,7 @@ func TestAccCuratorTemplate(t *testing.T) {
 	newBody := strings.Replace(string(body), `"properties": {`, `"properties": {
     "collectionSite": {"type": "string"},`, 1)
 	tf.write(schemaPath, newBody)
-	tf.edit("main.tf", `version      = "1.0.0"`, `version      = "1.0.1"`)
+	tf.editMain(`version      = "1.0.0"`, `version      = "1.0.1"`)
 	tf.run("apply", "-input=false", "-auto-approve")
 
 	v2 := org + "-Biospecimen-1.0.1"

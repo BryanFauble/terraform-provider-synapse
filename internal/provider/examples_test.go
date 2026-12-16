@@ -100,7 +100,7 @@ func TestCuratorTemplate(t *testing.T) {
 	tf.run("init", "-input=false")
 	tf.run("apply", "-input=false", "-auto-approve")
 
-	rawData := tf.attr("synapse_folder.raw_data", "id")
+	rawData := tf.id("synapse_folder.raw_data")
 	recordSet := tf.output("biospecimen_record_set_id")
 	oldView := tf.output("raw_data_view_id")
 	if f.Binding(rawData) == nil || f.Binding(recordSet) == nil {
@@ -123,7 +123,7 @@ func TestCuratorTemplate(t *testing.T) {
 		t.Fatal("could not add a property to the example schema")
 	}
 	tf.write(schemaPath, newBody)
-	tf.edit("main.tf", `version      = "1.0.0"`, `version      = "1.0.1"`)
+	tf.editMain(`version      = "1.0.0"`, `version      = "1.0.1"`)
 	tf.run("apply", "-input=false", "-auto-approve")
 
 	for _, id := range []string{rawData, recordSet} {

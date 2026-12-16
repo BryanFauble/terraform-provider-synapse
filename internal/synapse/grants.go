@@ -78,7 +78,7 @@ func ApplyGrants(entries []ResourceAccess, grants []Grant, remove map[int64]bool
 	}
 	for _, g := range normalized {
 		if len(g.AccessType) > 0 {
-			out = append(out, ResourceAccess{PrincipalID: g.PrincipalID, AccessType: g.AccessType})
+			out = append(out, ResourceAccess(g))
 		}
 	}
 	return out
@@ -90,7 +90,7 @@ func GrantsFor(entries []ResourceAccess, principals map[int64]bool) []Grant {
 	var out []Grant
 	for _, e := range entries {
 		if len(principals) == 0 || principals[e.PrincipalID] {
-			out = append(out, Grant{PrincipalID: e.PrincipalID, AccessType: e.AccessType})
+			out = append(out, Grant(e))
 		}
 	}
 	return NormalizeGrants(out)

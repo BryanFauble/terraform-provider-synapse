@@ -18,6 +18,8 @@ import (
 
 func TestAccProjectResource(t *testing.T) {
 	resourceName := "synapse_project.test"
+	// Project names are global in Synapse, and CI runs this in parallel jobs.
+	name := "TF Acceptance Test Project " + liveRunID()
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -25,9 +27,9 @@ func TestAccProjectResource(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create and verify
 			{
-				Config: testAccProjectResourceConfig("TF Acceptance Test Project", "Created by Terraform acceptance tests"),
+				Config: testAccProjectResourceConfig(name, "Created by Terraform acceptance tests"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "name", "TF Acceptance Test Project"),
+					resource.TestCheckResourceAttr(resourceName, "name", name),
 					resource.TestCheckResourceAttr(resourceName, "description", "Created by Terraform acceptance tests"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttrSet(resourceName, "etag"),
@@ -43,9 +45,9 @@ func TestAccProjectResource(t *testing.T) {
 			},
 			// Update name and description
 			{
-				Config: testAccProjectResourceConfig("TF Acceptance Test Project (updated)", "Updated by Terraform"),
+				Config: testAccProjectResourceConfig(name+" (updated)", "Updated by Terraform"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "name", "TF Acceptance Test Project (updated)"),
+					resource.TestCheckResourceAttr(resourceName, "name", name+" (updated)"),
 					resource.TestCheckResourceAttr(resourceName, "description", "Updated by Terraform"),
 					resource.TestCheckResourceAttrSet(resourceName, "etag"),
 				),
@@ -155,15 +157,6 @@ func coreTestID(s *terraform.State, addr string) (string, error) {
 		return "", fmt.Errorf("%s is not in the state", addr)
 	}
 	return rs.Primary.ID, nil
-}
-
-// coreTestAttr returns an attribute of a resource in the Terraform state.
-func coreTestAttr(s *terraform.State, addr, attr string) (string, error) {
-	rs, ok := s.RootModule().Resources[addr]
-	if !ok {
-		return "", fmt.Errorf("%s is not in the state", addr)
-	}
-	return rs.Primary.Attributes[attr], nil
 }
 
 // coreTestCaptureID stores a resource's ID for later steps.

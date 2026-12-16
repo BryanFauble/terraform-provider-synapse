@@ -78,11 +78,12 @@ resource "synapse_schema_binding" "b" {
 }
 `
 
-func schemaTestCheckBoundTo(fake *fakeSynapse, folderAddr, uri string) resource.TestCheckFunc {
+// schemaTestCheckBoundTo checks that the schema bound to synapse_folder.f is uri.
+func schemaTestCheckBoundTo(fake *fakeSynapse, uri string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		rs, ok := s.RootModule().Resources[folderAddr]
+		rs, ok := s.RootModule().Resources["synapse_folder.f"]
 		if !ok {
-			return fmt.Errorf("%s not in state", folderAddr)
+			return fmt.Errorf("synapse_folder.f not in state")
 		}
 		b := fake.Binding(rs.Primary.ID)
 		if b == nil {
@@ -136,7 +137,7 @@ func TestJSONSchemaResource(t *testing.T) {
 							return fmt.Errorf("registered body should start with its $id, got %s", body)
 						}
 						s, i, a := bytes.Index(body, []byte("specimenID")), bytes.Index(body, []byte("individualID")), bytes.Index(body, []byte(`"age"`))
-						if !(s < i && i < a) {
+						if s >= i || i >= a {
 							return fmt.Errorf("property order not kept: %s", body)
 						}
 						return nil
@@ -175,7 +176,7 @@ func TestJSONSchemaResource(t *testing.T) {
 			// the binding moves to it, and the old version is deleted.
 			{
 				Config: testJSONSchemaConfig("1.0.0", schemaBodyV1, jsonSchemaBindingConfig),
-				Check:  schemaTestCheckBoundTo(fake, "synapse_folder.f", v1),
+				Check:  schemaTestCheckBoundTo(fake, v1),
 			},
 			{
 				Config: testJSONSchemaConfig("1.1.0", schemaBodyV2, jsonSchemaBindingConfig),
@@ -188,7 +189,7 @@ func TestJSONSchemaResource(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "uri", v2),
 					resource.TestCheckResourceAttr("synapse_schema_binding.b", "schema_uri", v2),
-					schemaTestCheckBoundTo(fake, "synapse_folder.f", v2),
+					schemaTestCheckBoundTo(fake, v2),
 					func(*terraform.State) error {
 						if fake.SchemaBody(v1) != nil {
 							return fmt.Errorf("old version %s was not deleted", v1)
