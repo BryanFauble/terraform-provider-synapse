@@ -46,7 +46,7 @@ type Entity struct {
 // GetEntity retrieves any entity by its syn ID.
 func (c *Client) GetEntity(ctx context.Context, id string) (*Entity, error) {
 	var result Entity
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id, nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}", asEntityID(id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -55,7 +55,7 @@ func (c *Client) GetEntity(ctx context.Context, id string) (*Entity, error) {
 // CreateEntity creates an entity. body must carry a concreteType.
 func (c *Client) CreateEntity(ctx context.Context, body interface{}) (*Entity, error) {
 	var result Entity
-	if err := c.do(ctx, http.MethodPost, "/entity", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/entity"), body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -66,12 +66,12 @@ func (c *Client) CreateEntity(ctx context.Context, body interface{}) (*Entity, e
 // model, which a PUT would otherwise clear.
 func (c *Client) UpdateEntity(ctx context.Context, id string, mutate func(fields map[string]interface{})) (*Entity, error) {
 	var fields map[string]interface{}
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id, nil, &fields); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}", asEntityID(id)), nil, &fields); err != nil {
 		return nil, err
 	}
 	mutate(fields)
 	var result Entity
-	if err := c.do(ctx, http.MethodPut, "/entity/"+id, fields, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}", asEntityID(id)), fields, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -79,7 +79,7 @@ func (c *Client) UpdateEntity(ctx context.Context, id string, mutate func(fields
 
 // DeleteEntity moves an entity to the trash.
 func (c *Client) DeleteEntity(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/entity/"+id, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/entity/{id}", asEntityID(id)), nil, nil)
 }
 
 // EntityPathHeader is one element of an entity's path.
@@ -94,7 +94,7 @@ func (c *Client) GetEntityPath(ctx context.Context, id string) ([]EntityPathHead
 	var result struct {
 		Path []EntityPathHeader `json:"path"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id+"/path", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/path", asEntityID(id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return result.Path, nil
@@ -146,7 +146,7 @@ var multipartUploadDestinations = map[string]bool{
 // or folder.
 func (c *Client) GetUploadDestination(ctx context.Context, containerID string) (*UploadDestination, error) {
 	var result UploadDestination
-	if err := c.do(ctx, http.MethodGet, "/entity/"+containerID+"/uploadDestination", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/uploadDestination", asEntityID(containerID)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

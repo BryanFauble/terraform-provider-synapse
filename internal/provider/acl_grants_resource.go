@@ -70,6 +70,7 @@ func (r *ACLGrantsResource) Schema(ctx context.Context, req resource.SchemaReque
 				MarkdownDescription: "Synapse ID of the project or folder.",
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:          []validator.String{entityIDValidator()},
 			},
 		},
 		Blocks: map[string]schema.Block{
@@ -250,6 +251,9 @@ func (r *ACLGrantsResource) Delete(ctx context.Context, req resource.DeleteReque
 }
 
 func (r *ACLGrantsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("entity_id"), req.ID)...)
 }

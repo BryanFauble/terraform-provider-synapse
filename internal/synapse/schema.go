@@ -70,7 +70,9 @@ func SchemaURI(organization, name, version string) string {
 }
 
 // ParseSchemaURI splits a schema URI into organization, name and version.
-// The version is empty for an unversioned URI.
+// The version is empty for an unversioned URI. Each part must be valid (see
+// ValidateOrganizationName, ValidateSchemaName and ValidateSemanticVersion),
+// so a URI never holds characters such as "/", "?" or "#".
 func ParseSchemaURI(uri string) (organization, name, version string, err error) {
 	parts := strings.Split(uri, "-")
 	switch len(parts) {
@@ -84,7 +86,25 @@ func ParseSchemaURI(uri string) (organization, name, version string, err error) 
 	if organization == "" || name == "" {
 		return "", "", "", fmt.Errorf("%q is not a schema URI of the form <organization>-<name>[-<version>]", uri)
 	}
+	if err := ValidateOrganizationName(organization); err != nil {
+		return "", "", "", fmt.Errorf("%q is not a valid schema URI: %w", uri, err)
+	}
+	if err := ValidateSchemaName(name); err != nil {
+		return "", "", "", fmt.Errorf("%q is not a valid schema URI: %w", uri, err)
+	}
+	if version != "" {
+		if err := ValidateSemanticVersion(version); err != nil {
+			return "", "", "", fmt.Errorf("%q is not a valid schema URI: %w", uri, err)
+		}
+	}
 	return organization, name, version, nil
+}
+
+// ValidateSchemaURI checks a versioned or unversioned schema URI, such as
+// my.org-Biospecimen-1.0.0 or my.org-Biospecimen.
+func ValidateSchemaURI(uri string) error {
+	_, _, _, err := ParseSchemaURI(uri)
+	return err
 }
 
 // SameSchema reports whether a bound schema URI satisfies the declared one:
@@ -110,7 +130,7 @@ type Organization struct {
 func (c *Client) CreateOrganization(ctx context.Context, name string) (*Organization, error) {
 	var result Organization
 	body := map[string]string{"organizationName": name}
-	if err := c.do(ctx, http.MethodPost, "/schema/organization", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/schema/organization"), body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -119,7 +139,7 @@ func (c *Client) CreateOrganization(ctx context.Context, name string) (*Organiza
 // GetOrganization returns a JSON schema organization by name.
 func (c *Client) GetOrganization(ctx context.Context, name string) (*Organization, error) {
 	var result Organization
-	if err := c.do(ctx, http.MethodGet, "/schema/organization?name="+url.QueryEscape(name), nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/schema/organization").withQuery(url.Values{"name": {name}}), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -128,13 +148,13 @@ func (c *Client) GetOrganization(ctx context.Context, name string) (*Organizatio
 // DeleteOrganization deletes a JSON schema organization. Synapse refuses if
 // it still has schemas.
 func (c *Client) DeleteOrganization(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/schema/organization/"+id, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/schema/organization/{id}", asNumericID("schema organization", id)), nil, nil)
 }
 
 // GetOrganizationACL returns the ACL of a JSON schema organization.
 func (c *Client) GetOrganizationACL(ctx context.Context, id string) (*ACL, error) {
 	var result ACL
-	if err := c.do(ctx, http.MethodGet, "/schema/organization/"+id+"/acl", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/schema/organization/{id}/acl", asNumericID("schema organization", id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -150,7 +170,7 @@ func (c *Client) SetOrganizationGrants(ctx context.Context, id string, grants []
 		return err
 	}
 	acl.ResourceAccess = ApplyGrants(acl.ResourceAccess, grants, remove)
-	return c.do(ctx, http.MethodPut, "/schema/organization/"+id+"/acl", acl, nil)
+	return c.do(ctx, http.MethodPut, reqPath("/schema/organization/{id}/acl", asNumericID("schema organization", id)), acl, nil)
 }
 
 // ── JSON schemas ─────────────────────────────────────────────────────────────
@@ -173,6 +193,9 @@ type JSONSchemaVersionInfo struct {
 // body's top-level "$id"; any "$id" in body is replaced.
 func (c *Client) RegisterJSONSchema(ctx context.Context, organization, name, version string, body []byte) (*JSONSchemaVersionInfo, error) {
 	uri := SchemaURI(organization, name, version)
+	if err := ValidateSchemaURI(uri); err != nil {
+		return nil, err
+	}
 	schema, err := WithSchemaID(body, c.baseURL+"/schema/type/registered/"+uri)
 	if err != nil {
 		return nil, fmt.Errorf("schema body: %w", err)
@@ -195,7 +218,7 @@ func (c *Client) RegisterJSONSchema(ctx context.Context, organization, name, ver
 // URI returns the latest version.
 func (c *Client) GetJSONSchemaBody(ctx context.Context, uri string) ([]byte, error) {
 	var raw json.RawMessage
-	if err := c.do(ctx, http.MethodGet, "/schema/type/registered/"+uri, nil, &raw); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/schema/type/registered/{uri}", asSchemaURI(uri)), nil, &raw); err != nil {
 		return nil, err
 	}
 	return raw, nil
@@ -204,23 +227,24 @@ func (c *Client) GetJSONSchemaBody(ctx context.Context, uri string) ([]byte, err
 // DeleteJSONSchema deletes a registered schema version (or, for an
 // unversioned URI, every version).
 func (c *Client) DeleteJSONSchema(ctx context.Context, uri string) error {
-	return c.do(ctx, http.MethodDelete, "/schema/type/registered/"+uri, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/schema/type/registered/{uri}", asSchemaURI(uri)), nil, nil)
 }
 
-// runAsyncJob starts a Synapse asynchronous job at path and waits for its
-// response.
+// runAsyncJob starts a Synapse asynchronous job at path, such as
+// /schema/type/create/async, and waits for its response.
 func (c *Client) runAsyncJob(ctx context.Context, path string, request, out interface{}) error {
 	var start struct {
 		Token string `json:"token"`
 	}
-	if err := c.do(ctx, http.MethodPost, path+"/start", request, &start); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath(path+"/start"), request, &start); err != nil {
 		return err
 	}
+	poll := reqPath(path+"/get/{token}", asSegment(start.Token))
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	for {
 		var raw json.RawMessage
-		status, err := c.request(ctx, http.MethodGet, c.baseURL, path+"/get/"+start.Token, nil, &raw)
+		status, err := c.request(ctx, http.MethodGet, c.baseURL, poll, nil, &raw)
 		if err != nil {
 			return err
 		}
@@ -268,7 +292,7 @@ func (c *Client) BindJSONSchema(ctx context.Context, entityID, schemaURI string,
 		"enableDerivedAnnotations": enableDerivedAnnotations,
 	}
 	var result JSONSchemaBinding
-	if err := c.do(ctx, http.MethodPut, "/entity/"+entityID+"/schema/binding", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}/schema/binding", asEntityID(entityID)), body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -278,7 +302,7 @@ func (c *Client) BindJSONSchema(ctx context.Context, entityID, schemaURI string,
 // NotFoundError if none is bound.
 func (c *Client) GetJSONSchemaBinding(ctx context.Context, entityID string) (*JSONSchemaBinding, error) {
 	var result JSONSchemaBinding
-	if err := c.do(ctx, http.MethodGet, "/entity/"+entityID+"/schema/binding", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/schema/binding", asEntityID(entityID)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -286,5 +310,5 @@ func (c *Client) GetJSONSchemaBinding(ctx context.Context, entityID string) (*JS
 
 // UnbindJSONSchema removes the schema bound to an entity.
 func (c *Client) UnbindJSONSchema(ctx context.Context, entityID string) error {
-	return c.do(ctx, http.MethodDelete, "/entity/"+entityID+"/schema/binding", nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/entity/{id}/schema/binding", asEntityID(entityID)), nil, nil)
 }

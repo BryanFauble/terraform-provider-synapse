@@ -73,9 +73,25 @@ func TestParseSchemaURI(t *testing.T) {
 	if err != nil || org != "my.org" || name != "Bio" || version != "" {
 		t.Errorf("unversioned ParseSchemaURI = %q %q %q %v", org, name, version, err)
 	}
-	for _, bad := range []string{"", "noseparator", "a-b-c-d", "-Bio-1.0.0", "my.org--1.0.0", "my.org-"} {
-		if _, _, _, err := ParseSchemaURI(bad); err == nil {
-			t.Errorf("ParseSchemaURI(%q) succeeded, want an error", bad)
+	bad := []string{
+		"", "noseparator", "a-b-c-d", "-Bio-1.0.0", "my.org--1.0.0", "my.org-",
+		// Each part must follow its own grammar, so a URI cannot carry
+		// characters that change a request path.
+		"org-Name?-1.0.0", "my.org-Name?-1.0.0", "my.org-Bio-1.0.0#", "my.org-Bio?x", "my.org-Bio/../x-1.0.0",
+		"my.org-Bio-1.0.0/..", "my.org-Bio%2F-1.0.0", "../my.org-Bio", "my.org-Bio-1.0", "my.org-Bio-0.0.0",
+		"short-Bio-1.0.0", "sagebionetworks.org-Bio", "my.org-2Bio",
+	}
+	for _, uri := range bad {
+		if _, _, _, err := ParseSchemaURI(uri); err == nil {
+			t.Errorf("ParseSchemaURI(%q) succeeded, want an error", uri)
+		}
+		if err := ValidateSchemaURI(uri); err == nil {
+			t.Errorf("ValidateSchemaURI(%q) = nil, want an error", uri)
+		}
+	}
+	for _, uri := range []string{"my.org-Bio", "my.org-Bio.specimen-1.2.3", "example.org-Biospecimen-0.0.1"} {
+		if err := ValidateSchemaURI(uri); err != nil {
+			t.Errorf("ValidateSchemaURI(%q) = %v", uri, err)
 		}
 	}
 }

@@ -65,7 +65,8 @@ func (r *FolderResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"parent_id": schema.StringAttribute{
 				MarkdownDescription: "Synapse ID of the parent entity — either a `synapse_project` or a `synapse_folder`. " +
 					"Changing it moves the folder, with everything in it, to the new parent.",
-				Required: true,
+				Required:   true,
+				Validators: []validator.String{entityIDValidator()},
 			},
 			"etag": schema.StringAttribute{
 				MarkdownDescription: "Entity tag used for optimistic concurrency control.",
@@ -183,6 +184,9 @@ func (r *FolderResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *FolderResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	var data FolderResourceModel
 	data.ID = types.StringValue(req.ID)
 

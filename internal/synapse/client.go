@@ -191,13 +191,13 @@ func IsStatus(err error, status int) bool {
 
 // do executes a request against the repository service.
 // body is JSON-marshaled if non-nil; out is JSON-unmarshaled from the response if non-nil.
-func (c *Client) do(ctx context.Context, method, path string, body, out interface{}) error {
+func (c *Client) do(ctx context.Context, method string, path apiPath, body, out interface{}) error {
 	_, err := c.request(ctx, method, c.baseURL, path, body, out)
 	return err
 }
 
 // doFile executes a request against the file service.
-func (c *Client) doFile(ctx context.Context, method, path string, body, out interface{}) error {
+func (c *Client) doFile(ctx context.Context, method string, path apiPath, body, out interface{}) error {
 	_, err := c.request(ctx, method, c.fileURL, path, body, out)
 	return err
 }
@@ -238,8 +238,12 @@ func retryableError(ctx context.Context, method string, err error) bool {
 
 // request executes an authenticated request and returns the HTTP status.
 // Throttled and unavailable responses, and dropped connections, are retried
-// with exponential backoff.
-func (c *Client) request(ctx context.Context, method, base, path string, body, out interface{}) (int, error) {
+// with exponential backoff. A path that failed its checks is not sent.
+func (c *Client) request(ctx context.Context, method, base string, p apiPath, body, out interface{}) (int, error) {
+	if err := p.check(); err != nil {
+		return 0, fmt.Errorf("refusing to send %s request: %w", method, err)
+	}
+	path := p.String()
 	var payload []byte
 	if body != nil {
 		if raw, ok := body.(json.RawMessage); ok {

@@ -82,6 +82,7 @@ func (r *RecordSetResource) Schema(ctx context.Context, req resource.SchemaReque
 			"parent_id": schema.StringAttribute{
 				MarkdownDescription: "Synapse ID of the folder or project that holds the record set. Changing it moves the record set.",
 				Required:            true,
+				Validators:          []validator.String{entityIDValidator()},
 			},
 			"upsert_keys": schema.ListAttribute{
 				MarkdownDescription: "Columns that identify each record. They must be properties of the schema, and lead the CSV.",
@@ -96,7 +97,8 @@ func (r *RecordSetResource) Schema(ctx context.Context, req resource.SchemaReque
 			"schema_uri": schema.StringAttribute{
 				MarkdownDescription: "URI of the JSON schema whose properties become the CSV's columns, e.g. " +
 					"`synapse_json_schema.x.uri`. Only used when the record set is created.",
-				Required: true,
+				Required:   true,
+				Validators: []validator.String{schemaURIValidator()},
 			},
 			"column_order": schema.ListAttribute{
 				MarkdownDescription: "Columns to place right after the upsert keys, in this order. Every other " +
@@ -274,6 +276,9 @@ func (r *RecordSetResource) Delete(ctx context.Context, req resource.DeleteReque
 // the schema bound to the record set, if any; column_order and columns are
 // not known, since they only shaped the CSV when it was created.
 func (r *RecordSetResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	binding, err := r.client.GetJSONSchemaBinding(ctx, req.ID)
 	switch {

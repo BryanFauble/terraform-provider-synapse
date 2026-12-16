@@ -190,6 +190,9 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 
 func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	// Import by syn ID, e.g. `terraform import synapse_project.example syn12345678`
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	var data ProjectResourceModel
 	data.ID = types.StringValue(req.ID)
 

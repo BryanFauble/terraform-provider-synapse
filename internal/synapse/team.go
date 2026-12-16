@@ -23,7 +23,7 @@ type Team struct {
 func (c *Client) CreateTeam(ctx context.Context, name, description string, canPublicJoin bool) (*Team, error) {
 	body := &Team{Name: name, Description: description, CanPublicJoin: canPublicJoin}
 	var result Team
-	if err := c.do(ctx, http.MethodPost, "/team", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/team"), body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -32,7 +32,7 @@ func (c *Client) CreateTeam(ctx context.Context, name, description string, canPu
 // GetTeam retrieves a team by its numeric ID.
 func (c *Client) GetTeam(ctx context.Context, id string) (*Team, error) {
 	var result Team
-	if err := c.do(ctx, http.MethodGet, "/team/"+id, nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/team/{id}", asNumericID("team", id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -43,7 +43,7 @@ func (c *Client) GetTeam(ctx context.Context, id string) (*Team, error) {
 // kept.
 func (c *Client) UpdateTeam(ctx context.Context, id, name, description string, canPublicJoin bool) (*Team, error) {
 	var fields map[string]interface{}
-	if err := c.do(ctx, http.MethodGet, "/team/"+id, nil, &fields); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/team/{id}", asNumericID("team", id)), nil, &fields); err != nil {
 		return nil, err
 	}
 	fields["name"] = name
@@ -51,7 +51,7 @@ func (c *Client) UpdateTeam(ctx context.Context, id, name, description string, c
 	fields["canPublicJoin"] = canPublicJoin
 
 	var result Team
-	if err := c.do(ctx, http.MethodPut, "/team", fields, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/team"), fields, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -59,5 +59,5 @@ func (c *Client) UpdateTeam(ctx context.Context, id, name, description string, c
 
 // DeleteTeam deletes a team.
 func (c *Client) DeleteTeam(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/team/"+id, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/team/{id}", asNumericID("team", id)), nil, nil)
 }

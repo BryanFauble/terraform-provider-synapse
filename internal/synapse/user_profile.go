@@ -15,7 +15,7 @@ type UserProfile struct {
 // GetMyProfile returns the profile for the currently authenticated user.
 func (c *Client) GetMyProfile(ctx context.Context) (*UserProfile, error) {
 	var result UserProfile
-	if err := c.do(ctx, http.MethodGet, "/userProfile", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/userProfile"), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

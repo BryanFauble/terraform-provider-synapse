@@ -273,3 +273,47 @@ resource "synapse_json_schema" "test" {
 		},
 	})
 }
+
+func TestJSONSchemaResource_rejectsMalformedImportIDs(t *testing.T) {
+	fake := newFakeSynapse(t)
+	var steps []resource.TestStep
+	for _, id := range append(malformedImportIDs, "test.schemas-Bio?x-1.0.0", "test.schemas-Biospecimen-1.0.0#", "test.schemas-Biospecimen-1.0.0/..") {
+		steps = append(steps, resource.TestStep{
+			Config: `
+provider "synapse" {}
+
+resource "synapse_json_schema" "test" {
+  organization = "test.schemas"
+  name         = "Biospecimen"
+  version      = "1.0.0"
+  body         = "{}"
+}
+`,
+			ResourceName:  "synapse_json_schema.test",
+			ImportState:   true,
+			ImportStateId: id,
+			ExpectError:   regexp.MustCompile(`(?s)Invalid import ID.*versioned\s+URI`),
+		})
+	}
+	// Each part of the URI is validated in the configuration too.
+	steps = append(steps, resource.TestStep{
+		Config: `
+provider "synapse" {}
+
+resource "synapse_json_schema" "test" {
+  organization = "test.schemas?x"
+  name         = "Biospecimen"
+  version      = "1.0.0"
+  body         = "{}"
+}
+`,
+		ExpectError: regexp.MustCompile(`organization\s+name\s+sections\s+must\s+start\s+with\s+a\s+letter`),
+	})
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps:                    steps,
+	})
+	if reqs := fake.Requests("/repo/v1/schema/"); len(reqs) > 0 {
+		t.Errorf("malformed schema URIs reached Synapse: %v", reqs)
+	}
+}

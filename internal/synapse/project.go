@@ -27,7 +27,7 @@ func (c *Client) CreateProject(ctx context.Context, name, description string) (*
 		Description:  description,
 	}
 	var result Project
-	if err := c.do(ctx, http.MethodPost, "/entity", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/entity"), body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -36,7 +36,7 @@ func (c *Client) CreateProject(ctx context.Context, name, description string) (*
 // GetProject retrieves a Synapse project by its syn ID (e.g. "syn12345678").
 func (c *Client) GetProject(ctx context.Context, id string) (*Project, error) {
 	var result Project
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id, nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}", asEntityID(id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -48,7 +48,7 @@ func (c *Client) GetProject(ctx context.Context, id string) (*Project, error) {
 // this provider does not manage are kept.
 func (c *Client) UpdateProject(ctx context.Context, id, etag, name, description string) (*Project, error) {
 	var fields map[string]interface{}
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id, nil, &fields); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}", asEntityID(id)), nil, &fields); err != nil {
 		return nil, err
 	}
 	fields["name"] = name
@@ -58,7 +58,7 @@ func (c *Client) UpdateProject(ctx context.Context, id, etag, name, description 
 	}
 
 	var result Project
-	if err := c.do(ctx, http.MethodPut, "/entity/"+id, fields, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}", asEntityID(id)), fields, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -66,5 +66,5 @@ func (c *Client) UpdateProject(ctx context.Context, id, etag, name, description 
 
 // DeleteProject deletes a Synapse project by its syn ID.
 func (c *Client) DeleteProject(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/entity/"+id, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/entity/{id}", asEntityID(id)), nil, nil)
 }

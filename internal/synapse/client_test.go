@@ -300,31 +300,31 @@ func TestRetryStopsWhenContextIsDone(t *testing.T) {
 
 func TestErrorMapping(t *testing.T) {
 	s := newTestServer(t)
-	s.handle("GET /repo/v1/entity/missing", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("GET /repo/v1/entity/syn404", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 404, map[string]string{"reason": "The resource you are attempting to access cannot be found"})
 	})
-	s.handle("GET /repo/v1/entity/secret", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("GET /repo/v1/entity/syn403", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 403, map[string]string{"reason": "no READ"})
 	})
-	s.handle("GET /repo/v1/entity/bad", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("GET /repo/v1/entity/syn409", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 409, map[string]string{"reason": "name taken"})
 	})
-	s.handle("GET /repo/v1/entity/garbage", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("GET /repo/v1/entity/syn200", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte("not json"))
 	})
 	c := s.client()
 	ctx := context.Background()
 
-	_, err := c.GetEntity(ctx, "missing")
+	_, err := c.GetEntity(ctx, "syn404")
 	if !IsNotFound(err) || !strings.Contains(err.Error(), "cannot be found") {
 		t.Errorf("404 err = %v", err)
 	}
-	_, err = c.GetEntity(ctx, "secret")
+	_, err = c.GetEntity(ctx, "syn403")
 	if !IsForbidden(err) || !strings.Contains(err.Error(), "no READ") {
 		t.Errorf("403 err = %v", err)
 	}
-	_, err = c.GetEntity(ctx, "bad")
+	_, err = c.GetEntity(ctx, "syn409")
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != 409 || apiErr.Reason != "name taken" || apiErr.Method != "GET" {
 		t.Errorf("409 err = %#v", err)
@@ -332,7 +332,7 @@ func TestErrorMapping(t *testing.T) {
 	if IsNotFound(err) || IsForbidden(err) || !IsStatus(err, 409) || IsStatus(err, 400) {
 		t.Errorf("409 classified wrong: %v", err)
 	}
-	if _, err = c.GetEntity(ctx, "garbage"); err == nil || !strings.Contains(err.Error(), "decoding") {
+	if _, err = c.GetEntity(ctx, "syn200"); err == nil || !strings.Contains(err.Error(), "decoding") {
 		t.Errorf("bad JSON err = %v", err)
 	}
 }
