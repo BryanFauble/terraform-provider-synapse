@@ -1,17 +1,32 @@
 package provider
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 // Every test here starts the fake first, so even a token found by mistake
-// is only ever sent to the fake (or to a closed local port).
+// is only ever sent to the fake (or to a closed local port). Tests whose
+// configuration resolves to production or staging use the offline provider,
+// which never sends a request off the machine.
 
 const profileConfig = `
 data "synapse_user_profile" "me" {}
@@ -22,6 +37,49 @@ func profileStep(providerBlock string) resource.TestStep {
 		Config: providerBlock + profileConfig,
 		Check:  resource.TestCheckResourceAttr("data.synapse_user_profile.me", "id", fakeUserID),
 	}
+}
+
+// offlineTransport passes requests to a loopback host (the fake) on and
+// answers any other with an error naming its URL, so a test sees where a
+// request would have gone without it leaving the machine.
+type offlineTransport struct{}
+
+func (offlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if isLoopbackHost(r.URL.Hostname()) {
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	body, err := json.Marshal(map[string]string{"reason": "offline test refused " + r.URL.String()})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusMisdirectedRequest,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Request:    r,
+	}, nil
+}
+
+var offlineHTTPClient = &http.Client{Transport: offlineTransport{}}
+
+// offlineProviderFactories serve a provider that sends requests only to
+// loopback hosts.
+var offlineProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
+	"synapse": providerserver.NewProtocol6WithError(&SynapseProvider{version: "test", httpClient: offlineHTTPClient}),
+}
+
+// refused matches the error of a request the offline provider did not send
+// to the given endpoint.
+func refused(endpoint string) *regexp.Regexp {
+	return regexp.MustCompile(`offline test refused\s+` + regexp.QuoteMeta(endpoint) + `/`)
+}
+
+// errorText matches text in a Terraform error, which the CLI wraps at spaces.
+func errorText(text string) *regexp.Regexp {
+	return regexp.MustCompile(strings.Join(strings.Fields(regexp.QuoteMeta(text)), `\s+`))
 }
 
 func TestProviderMissingToken(t *testing.T) {
@@ -98,4 +156,219 @@ func TestProviderEndpointPrecedence(t *testing.T) {
 }`, fake.srv.URL+"/repo/v1", fake.srv.URL+"/file/v1")),
 		},
 	})
+}
+
+func TestProviderStagingBeatsEnvironmentEndpoints(t *testing.T) {
+	newFakeSynapse(t) // sets SYNAPSE_REPO_ENDPOINT and SYNAPSE_FILE_ENDPOINT
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: offlineProviderFactories,
+		Steps: []resource.TestStep{
+			// staging in the provider block beats the endpoint variables ...
+			{
+				Config:      `provider "synapse" { staging = true }` + profileConfig,
+				ExpectError: refused(synapse.StagingRepoEndpoint),
+			},
+			// ... so staging = false means production ...
+			{
+				Config:      `provider "synapse" { staging = false }` + profileConfig,
+				ExpectError: refused(synapse.ProductionRepoEndpoint),
+			},
+			// ... and without staging the endpoint variables apply.
+			profileStep(`provider "synapse" {}`),
+		},
+	})
+}
+
+func TestProviderEnvironmentStaging(t *testing.T) {
+	newFakeSynapse(t)
+	t.Setenv("SYNAPSE_STAGING", "1")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: offlineProviderFactories,
+		Steps: []resource.TestStep{
+			// The endpoint variables beat SYNAPSE_STAGING ...
+			profileStep(`provider "synapse" {}`),
+			// ... which applies without them ...
+			{
+				PreConfig: func() {
+					t.Setenv("SYNAPSE_REPO_ENDPOINT", "")
+					t.Setenv("SYNAPSE_FILE_ENDPOINT", "")
+				},
+				Config:      `provider "synapse" {}` + profileConfig,
+				ExpectError: refused(synapse.StagingRepoEndpoint),
+			},
+			// ... unless staging in the provider block says otherwise.
+			{
+				Config:      `provider "synapse" { staging = false }` + profileConfig,
+				ExpectError: refused(synapse.ProductionRepoEndpoint),
+			},
+		},
+	})
+}
+
+// TestProviderExampleStaging checks that the provider example, which sets
+// staging from a variable, leaves the choice to SYNAPSE_STAGING by default.
+func TestProviderExampleStaging(t *testing.T) {
+	newFakeSynapse(t)
+	t.Setenv("SYNAPSE_REPO_ENDPOINT", "")
+	t.Setenv("SYNAPSE_FILE_ENDPOINT", "")
+	t.Setenv("SYNAPSE_STAGING", "1")
+	// The example names the provider by its registry source.
+	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "sage-bionetworks")
+	example, err := os.ReadFile(filepath.Join("..", "..", "examples", "provider", "provider.tf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(example) + profileConfig
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: offlineProviderFactories,
+		Steps: []resource.TestStep{
+			// use_staging is null by default, so SYNAPSE_STAGING applies ...
+			{Config: cfg, ExpectError: refused(synapse.StagingRepoEndpoint)},
+			// ... unless it is set ...
+			{
+				Config:          cfg,
+				ConfigVariables: config.Variables{"use_staging": config.BoolVariable(false)},
+				ExpectError:     refused(synapse.ProductionRepoEndpoint),
+			},
+			// ... and without SYNAPSE_STAGING the example uses production.
+			{
+				PreConfig:   func() { t.Setenv("SYNAPSE_STAGING", "") },
+				Config:      cfg,
+				ExpectError: refused(synapse.ProductionRepoEndpoint),
+			},
+		},
+	})
+}
+
+func TestProviderPartialEndpointOverride(t *testing.T) {
+	fake := newFakeSynapse(t)
+	repo := fake.srv.URL + "/repo/v1"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: offlineProviderFactories,
+		Steps: []resource.TestStep{
+			// staging = true sets file_endpoint, which then points at another
+			// Synapse than repo_endpoint ...
+			{
+				Config: fmt.Sprintf(`provider "synapse" {
+  staging       = true
+  repo_endpoint = %q
+}`, repo) + profileConfig,
+				ExpectError: errorText(fmt.Sprintf("repo_endpoint is %s (a custom URL, from repo_endpoint) but "+
+					"file_endpoint is %s (staging, from staging = true)", repo, synapse.StagingFileEndpoint)),
+			},
+			// ... as do a production and a staging endpoint ...
+			{
+				Config: fmt.Sprintf(`provider "synapse" {
+  repo_endpoint = %q
+  file_endpoint = %q
+}`, synapse.ProductionRepoEndpoint, synapse.StagingFileEndpoint) + profileConfig,
+				ExpectError: errorText("Incomplete Synapse endpoint override"),
+			},
+			// ... and a single endpoint variable.
+			{
+				PreConfig:   func() { t.Setenv("SYNAPSE_FILE_ENDPOINT", "") },
+				Config:      `provider "synapse" {}` + profileConfig,
+				ExpectError: errorText("file_endpoint is " + synapse.ProductionFileEndpoint + " (production, from the production default)"),
+			},
+		},
+	})
+}
+
+func TestProviderEndpointRequiresHTTPS(t *testing.T) {
+	fake := newFakeSynapse(t)
+	localhost := strings.Replace(fake.srv.URL, "127.0.0.1", "localhost", 1)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: offlineProviderFactories,
+		Steps: []resource.TestStep{
+			// Plain http is rejected for a host that is not a loopback
+			// address, in the provider block ...
+			{
+				Config: fmt.Sprintf(`provider "synapse" {
+  repo_endpoint = %q
+  file_endpoint = %q
+}`, strings.Replace(synapse.ProductionRepoEndpoint, "https:", "http:", 1),
+					strings.Replace(synapse.ProductionFileEndpoint, "https:", "http:", 1)) + profileConfig,
+				ExpectError: errorText("Insecure Synapse endpoint"),
+			},
+			// ... or in the environment ...
+			{
+				PreConfig: func() {
+					t.Setenv("SYNAPSE_REPO_ENDPOINT", "http://synapse.example.com/repo/v1")
+					t.Setenv("SYNAPSE_FILE_ENDPOINT", "http://synapse.example.com/file/v1")
+				},
+				Config:      `provider "synapse" {}` + profileConfig,
+				ExpectError: errorText("repo_endpoint (from SYNAPSE_REPO_ENDPOINT) is http://synapse.example.com/repo/v1"),
+			},
+			// ... but accepted for localhost, as it is for 127.0.0.1 in the
+			// other tests.
+			profileStep(fmt.Sprintf(`provider "synapse" {
+  repo_endpoint = %q
+  file_endpoint = %q
+}`, localhost+"/repo/v1", localhost+"/file/v1")),
+		},
+	})
+}
+
+// configureEndpoints runs the provider's Configure with the given endpoints
+// and returns its diagnostics. Terraform tests cannot check warnings.
+func configureEndpoints(t *testing.T, repo, file string) diag.Diagnostics {
+	t.Helper()
+	p := &SynapseProvider{version: "test", httpClient: offlineHTTPClient}
+	var schemaResp provider.SchemaResponse
+	p.Schema(t.Context(), provider.SchemaRequest{}, &schemaResp)
+	raw := tftypes.NewValue(schemaResp.Schema.Type().TerraformType(t.Context()), map[string]tftypes.Value{
+		"auth_token":    tftypes.NewValue(tftypes.String, nil),
+		"staging":       tftypes.NewValue(tftypes.Bool, nil),
+		"repo_endpoint": tftypes.NewValue(tftypes.String, repo),
+		"file_endpoint": tftypes.NewValue(tftypes.String, file),
+	})
+	var resp provider.ConfigureResponse
+	p.Configure(t.Context(), provider.ConfigureRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: raw}}, &resp)
+	return resp.Diagnostics
+}
+
+func TestProviderNonSynapseHostWarning(t *testing.T) {
+	newFakeSynapse(t)
+
+	for _, tc := range []struct {
+		name, repo, file string
+		warned           []string // hosts warned about
+	}{
+		{name: "production", repo: synapse.ProductionRepoEndpoint, file: synapse.ProductionFileEndpoint},
+		{name: "staging", repo: synapse.StagingRepoEndpoint, file: synapse.StagingFileEndpoint},
+		{name: "synapse.org", repo: "https://repo.synapse.org/repo/v1", file: "https://FILE.Synapse.org./file/v1"},
+		{
+			name:   "other host",
+			repo:   "https://synapse.example.com/repo/v1",
+			file:   "https://synapse.example.com/file/v1",
+			warned: []string{"synapse.example.com", "synapse.example.com"},
+		},
+		{
+			name:   "look-alikes",
+			repo:   "https://evilsagebase.org/repo/v1",
+			file:   "https://synapse.org.example.com/file/v1",
+			warned: []string{"evilsagebase.org", "synapse.org.example.com"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diags := configureEndpoints(t, tc.repo, tc.file)
+			if diags.HasError() {
+				t.Fatalf("unexpected errors: %v", diags.Errors())
+			}
+			warnings := diags.Warnings()
+			if len(warnings) != len(tc.warned) {
+				t.Fatalf("got %d warnings, want %d: %v", len(warnings), len(tc.warned), warnings)
+			}
+			for i, w := range warnings {
+				if w.Summary() != "Synapse endpoint outside Synapse" || !strings.Contains(w.Detail(), "//"+tc.warned[i]+"/") {
+					t.Errorf("warning %d = %q: %q, want one about %s", i, w.Summary(), w.Detail(), tc.warned[i])
+				}
+			}
+		})
+	}
 }
