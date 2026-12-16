@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -81,12 +82,14 @@ func (r *SchemaBindingResource) Schema(ctx context.Context, req resource.SchemaR
 				MarkdownDescription: "Synapse ID of the project, folder or record set to bind the schema to.",
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:          []validator.String{entityIDValidator()},
 			},
 			"schema_uri": schema.StringAttribute{
 				MarkdownDescription: "URI of the schema to bind, such as `synapse_json_schema.x.uri` or " +
 					"`my.org-Biospecimen-1.0.0`. Without a version (`my.org-Biospecimen`) Synapse binds the " +
 					"latest version.",
-				Required: true,
+				Required:   true,
+				Validators: []validator.String{schemaURIValidator()},
 			},
 			"enable_derived_annotations": schema.BoolAttribute{
 				MarkdownDescription: "Whether Synapse derives annotations from the schema (for example from its " +
@@ -193,6 +196,9 @@ func (r *SchemaBindingResource) Delete(ctx context.Context, req resource.DeleteR
 }
 
 func (r *SchemaBindingResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("entity_id"), req.ID)...)
 }

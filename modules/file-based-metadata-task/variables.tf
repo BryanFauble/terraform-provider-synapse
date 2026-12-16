@@ -80,6 +80,11 @@ variable "assignee_principal_id" {
   description = "Team or user the curation task is assigned to, such as synapse_team.curators.id. Team members can all join grid sessions owned by their team."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.assignee_principal_id == null || can(regex("^[0-9]+$", var.assignee_principal_id))
+    error_message = "assignee_principal_id must be a numeric team or user ID, or null."
+  }
 }
 
 variable "authorization_mode" {

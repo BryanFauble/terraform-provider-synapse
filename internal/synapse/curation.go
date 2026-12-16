@@ -180,7 +180,7 @@ func (c *Client) GetEntityColumnNames(ctx context.Context, id string) ([]string,
 	var result struct {
 		Results []ColumnModel `json:"results"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/entity/"+id+"/column", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/column", asEntityID(id)), nil, &result); err != nil {
 		return nil, err
 	}
 	names := make([]string, len(result.Results))
@@ -226,7 +226,7 @@ type CurationTask struct {
 // CreateCurationTask creates a curation task.
 func (c *Client) CreateCurationTask(ctx context.Context, task *CurationTask) (*CurationTask, error) {
 	var result CurationTask
-	if err := c.do(ctx, http.MethodPost, "/curation/task", task, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/curation/task"), task, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -235,7 +235,7 @@ func (c *Client) CreateCurationTask(ctx context.Context, task *CurationTask) (*C
 // GetCurationTask returns a curation task by ID.
 func (c *Client) GetCurationTask(ctx context.Context, id string) (*CurationTask, error) {
 	var result CurationTask
-	if err := c.do(ctx, http.MethodGet, "/curation/task/"+id, nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/curation/task/{id}", asNumericID("curation task", id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -245,12 +245,12 @@ func (c *Client) GetCurationTask(ctx context.Context, id string) (*CurationTask,
 // writes it back, keeping fields this provider does not model.
 func (c *Client) UpdateCurationTask(ctx context.Context, id string, mutate func(fields map[string]interface{})) (*CurationTask, error) {
 	var fields map[string]interface{}
-	if err := c.do(ctx, http.MethodGet, "/curation/task/"+id, nil, &fields); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/curation/task/{id}", asNumericID("curation task", id)), nil, &fields); err != nil {
 		return nil, err
 	}
 	mutate(fields)
 	var result CurationTask
-	if err := c.do(ctx, http.MethodPut, "/curation/task/"+id, fields, &result); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/curation/task/{id}", asNumericID("curation task", id)), fields, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -259,7 +259,7 @@ func (c *Client) UpdateCurationTask(ctx context.Context, id string, mutate func(
 // DeleteCurationTask deletes a curation task. The record set or view it
 // points at is not deleted.
 func (c *Client) DeleteCurationTask(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/curation/task/"+id, nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/curation/task/{id}", asNumericID("curation task", id)), nil, nil)
 }
 
 // ListCurationTasks returns every curation task in a project.
@@ -271,7 +271,7 @@ func (c *Client) ListCurationTasks(ctx context.Context, projectID string) ([]Cur
 			Page          []CurationTask `json:"page"`
 			NextPageToken string         `json:"nextPageToken"`
 		}
-		if err := c.do(ctx, http.MethodPost, "/curation/task/list", body, &page); err != nil {
+		if err := c.do(ctx, http.MethodPost, reqPath("/curation/task/list"), body, &page); err != nil {
 			return nil, err
 		}
 		all = append(all, page.Page...)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -45,13 +46,15 @@ func (c *Client) UploadFile(ctx context.Context, fileName, contentType string, d
 		request["storageLocationId"] = storageLocationID
 	}
 	var status multipartUploadStatus
-	if err := c.doFile(ctx, http.MethodPost, "/file/multipart?forceRestart=true", request, &status); err != nil {
+	start := reqPath("/file/multipart").withQuery(url.Values{"forceRestart": {"true"}})
+	if err := c.doFile(ctx, http.MethodPost, start, request, &status); err != nil {
 		return "", fmt.Errorf("starting upload of %s: %w", fileName, err)
 	}
 	if status.State == "COMPLETED" {
 		return status.ResultFileHandleID.String(), nil
 	}
 	uploadID := status.UploadID.String()
+	uploadSegment := asSegment(uploadID)
 
 	var urls struct {
 		PartPresignedURLs []struct {
@@ -61,7 +64,7 @@ func (c *Client) UploadFile(ctx context.Context, fileName, contentType string, d
 		} `json:"partPresignedUrls"`
 	}
 	batch := map[string]interface{}{"uploadId": uploadID, "partNumbers": []int{1}}
-	if err := c.doFile(ctx, http.MethodPost, "/file/multipart/"+uploadID+"/presigned/url/batch", batch, &urls); err != nil {
+	if err := c.doFile(ctx, http.MethodPost, reqPath("/file/multipart/{uploadId}/presigned/url/batch", uploadSegment), batch, &urls); err != nil {
 		return "", fmt.Errorf("getting upload URL for %s: %w", fileName, err)
 	}
 	if len(urls.PartPresignedURLs) != 1 {
@@ -76,7 +79,8 @@ func (c *Client) UploadFile(ctx context.Context, fileName, contentType string, d
 		AddPartState string `json:"addPartState"`
 		ErrorMessage string `json:"errorMessage"`
 	}
-	addPath := "/file/multipart/" + uploadID + "/add/" + strconv.Itoa(part.PartNumber) + "?partMD5Hex=" + md5Hex
+	addPath := reqPath("/file/multipart/{uploadId}/add/{partNumber}", uploadSegment, asSegment(strconv.Itoa(part.PartNumber))).
+		withQuery(url.Values{"partMD5Hex": {md5Hex}})
 	if err := c.doFile(ctx, http.MethodPut, addPath, nil, &added); err != nil {
 		return "", fmt.Errorf("adding part of %s: %w", fileName, err)
 	}
@@ -84,7 +88,7 @@ func (c *Client) UploadFile(ctx context.Context, fileName, contentType string, d
 		return "", fmt.Errorf("adding part of %s: %s %s", fileName, added.AddPartState, added.ErrorMessage)
 	}
 
-	if err := c.doFile(ctx, http.MethodPut, "/file/multipart/"+uploadID+"/complete", nil, &status); err != nil {
+	if err := c.doFile(ctx, http.MethodPut, reqPath("/file/multipart/{uploadId}/complete", uploadSegment), nil, &status); err != nil {
 		return "", fmt.Errorf("completing upload of %s: %w", fileName, err)
 	}
 	if status.State != "COMPLETED" {

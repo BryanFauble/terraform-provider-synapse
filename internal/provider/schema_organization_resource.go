@@ -38,34 +38,6 @@ type SchemaOrganizationResourceModel struct {
 	Grants         []GrantModel `tfsdk:"grant"`
 }
 
-// funcStringValidator adapts a Go check into a string validator.
-type funcStringValidator struct {
-	description string
-	check       func(string) error
-}
-
-func (v funcStringValidator) Description(context.Context) string { return v.description }
-
-func (v funcStringValidator) MarkdownDescription(ctx context.Context) string {
-	return v.Description(ctx)
-}
-
-func (v funcStringValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
-		return
-	}
-	if err := v.check(req.ConfigValue.ValueString()); err != nil {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value", err.Error())
-	}
-}
-
-func organizationNameValidator() validator.String {
-	return funcStringValidator{
-		description: "must be a valid JSON schema organization name",
-		check:       synapse.ValidateOrganizationName,
-	}
-}
-
 func (r *SchemaOrganizationResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_schema_organization"
 }
@@ -273,6 +245,9 @@ func (r *SchemaOrganizationResource) Delete(ctx context.Context, req resource.De
 }
 
 func (r *SchemaOrganizationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, "its name, such as example.org", synapse.ValidateOrganizationName, &resp.Diagnostics) {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), req.ID)...)
 }

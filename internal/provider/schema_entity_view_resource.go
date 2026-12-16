@@ -80,6 +80,7 @@ func (r *SchemaEntityViewResource) Schema(ctx context.Context, req resource.Sche
 				MarkdownDescription: "Synapse ID of the folder or project the view is in and shows.",
 				Required:            true,
 				PlanModifiers:       replace,
+				Validators:          []validator.String{entityIDValidator()},
 			},
 			"view_types": schema.SetAttribute{
 				MarkdownDescription: "Entity types the view shows. Defaults to `[\"FILE\"]`.",
@@ -106,6 +107,7 @@ func (r *SchemaEntityViewResource) Schema(ctx context.Context, req resource.Sche
 					"`synapse_schema_binding`).",
 				Optional:      true,
 				PlanModifiers: replace,
+				Validators:    []validator.String{schemaURIValidator()},
 			},
 			"view_type_mask": schema.Int64Attribute{
 				MarkdownDescription: "The view's `viewTypeMask`, combining `view_types`.",
@@ -282,6 +284,9 @@ func (r *SchemaEntityViewResource) Delete(ctx context.Context, req resource.Dele
 // ImportState imports a view by Synapse ID. schema_uri and column_order are
 // not known after import, since they only shaped the columns at creation.
 func (r *SchemaEntityViewResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 

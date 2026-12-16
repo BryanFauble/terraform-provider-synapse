@@ -80,6 +80,7 @@ func (r *ACLResource) Schema(ctx context.Context, req resource.SchemaRequest, re
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
+				Validators: []validator.String{entityIDValidator()},
 			},
 		},
 		Blocks: map[string]schema.Block{
@@ -251,6 +252,9 @@ func (r *ACLResource) Delete(ctx context.Context, req resource.DeleteRequest, re
 
 // ImportState imports the ACL of an entity by the entity's Synapse ID.
 func (r *ACLResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, importBySynapseID, synapse.ValidateEntityID, &resp.Diagnostics) {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("entity_id"), req.ID)...)
 }

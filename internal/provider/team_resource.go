@@ -166,6 +166,9 @@ func (r *TeamResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 }
 
 func (r *TeamResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, "its numeric team ID, such as 3412345", numericID("team"), &resp.Diagnostics) {
+		return
+	}
 	var data TeamResourceModel
 	data.ID = types.StringValue(req.ID)
 

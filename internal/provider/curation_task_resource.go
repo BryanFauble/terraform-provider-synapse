@@ -120,13 +120,14 @@ func (r *CurationTaskResource) Schema(ctx context.Context, req resource.SchemaRe
 				MarkdownDescription: "Team or user the task is assigned to. Team members can all join grid sessions " +
 					"their team owns. Unset leaves the task unassigned.",
 				Optional:   true,
-				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
+				Validators: []validator.String{numericIDValidator("principal")},
 			},
 			"project_id": schema.StringAttribute{
 				MarkdownDescription: "Synapse ID of the project the task belongs to. Defaults to the project that " +
 					"contains `file_based.upload_folder_id` or `record_based.record_set_id`.",
-				Optional: true,
-				Computed: true,
+				Optional:   true,
+				Computed:   true,
+				Validators: []validator.String{entityIDValidator()},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 					stringplanmodifier.RequiresReplace(),
@@ -142,10 +143,12 @@ func (r *CurationTaskResource) Schema(ctx context.Context, req resource.SchemaRe
 						MarkdownDescription: "Synapse ID of the folder files are uploaded to. Changing it replaces the task.",
 						Required:            true,
 						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+						Validators:          []validator.String{entityIDValidator()},
 					},
 					"file_view_id": schema.StringAttribute{
 						MarkdownDescription: "Synapse ID of the view the files are annotated in, e.g. `synapse_schema_entity_view.x.id`.",
 						Required:            true,
+						Validators:          []validator.String{entityIDValidator()},
 					},
 					"suggested_authorization_mode": authorizationModeAttribute(),
 				},
@@ -158,6 +161,7 @@ func (r *CurationTaskResource) Schema(ctx context.Context, req resource.SchemaRe
 					"record_set_id": schema.StringAttribute{
 						MarkdownDescription: "Synapse ID of the record set, e.g. `synapse_record_set.x.id`.",
 						Required:            true,
+						Validators:          []validator.String{entityIDValidator()},
 					},
 					"suggested_authorization_mode": authorizationModeAttribute(),
 				},
@@ -333,6 +337,9 @@ func (r *CurationTaskResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *CurationTaskResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !checkImportID(req.ID, "its numeric task ID, such as 1234", numericID("curation task"), &resp.Diagnostics) {
+		return
+	}
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 

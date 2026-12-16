@@ -81,6 +81,86 @@ func setOfStrings(values []string) types.Set {
 	return types.SetValueMust(types.StringType, elems)
 }
 
+// ── Validators ───────────────────────────────────────────────────────────────
+
+// IDs end up in Synapse request paths, so every attribute and import ID that
+// holds one is checked against its format: a "#", "?", "/" or ".." in an ID
+// would otherwise send the request to another object. The client checks them
+// again before sending anything.
+
+// funcStringValidator adapts a Go check into a string validator.
+type funcStringValidator struct {
+	description string
+	check       func(string) error
+}
+
+func (v funcStringValidator) Description(context.Context) string { return v.description }
+
+func (v funcStringValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v funcStringValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if err := v.check(req.ConfigValue.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value", err.Error())
+	}
+}
+
+// entityIDValidator accepts a Synapse entity ID such as syn12345678.
+func entityIDValidator() validator.String {
+	return funcStringValidator{
+		description: "must be a Synapse entity ID such as syn12345678",
+		check:       synapse.ValidateEntityID,
+	}
+}
+
+// numericID returns a check for a numeric ID of the given kind, such as
+// "team".
+func numericID(kind string) func(string) error {
+	return func(id string) error { return synapse.ValidateNumericID(kind, id) }
+}
+
+// numericIDValidator accepts a numeric ID of the given kind.
+func numericIDValidator(kind string) validator.String {
+	return funcStringValidator{
+		description: "must be a numeric " + kind + " ID",
+		check:       numericID(kind),
+	}
+}
+
+// schemaURIValidator accepts a JSON schema URI, with or without a version.
+func schemaURIValidator() validator.String {
+	return funcStringValidator{
+		description: "must be a JSON schema URI such as my.org-Biospecimen-1.0.0 or my.org-Biospecimen",
+		check:       synapse.ValidateSchemaURI,
+	}
+}
+
+func organizationNameValidator() validator.String {
+	return funcStringValidator{
+		description: "must be a valid JSON schema organization name",
+		check:       synapse.ValidateOrganizationName,
+	}
+}
+
+// checkImportID checks an import ID and, if it is invalid, adds an error
+// saying what to import the resource by (for example "its name, such as
+// example.org"). It reports whether the ID is valid.
+func checkImportID(id, importBy string, check func(string) error, diags *diag.Diagnostics) bool {
+	if err := check(id); err != nil {
+		diags.AddError("Invalid import ID", "Import this resource by "+importBy+": "+err.Error())
+		return false
+	}
+	return true
+}
+
+// importBySynapseID is the importBy text of resources imported by an entity
+// ID.
+const importBySynapseID = "a Synapse entity ID, such as syn12345678"
+
 // ── Grants ───────────────────────────────────────────────────────────────────
 
 // GrantModel is one principal's permissions in a grant block.

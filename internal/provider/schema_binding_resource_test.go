@@ -137,3 +137,52 @@ func TestSchemaBindingResource_unknownSchema(t *testing.T) {
 		},
 	})
 }
+
+// malformedImportIDs would point a request at another object if pasted into
+// its path: importing "syn123#" used to succeed, and the destroy that
+// followed sent DELETE /entity/syn123 instead of unbinding the schema.
+var malformedImportIDs = []string{"syn123#", "syn123?x", "syn1/../2", "org-Name?-1.0.0"}
+
+func TestSchemaBindingResource_rejectsMalformedIDs(t *testing.T) {
+	fake := newFakeSynapse(t)
+	fake.RegisterSchema("test.bind-Thing-1.0.0", `{"type":"object","properties":{"a":{"type":"string"}}}`)
+	config := func(entityID, schemaURI string) string {
+		return fmt.Sprintf(`
+provider "synapse" {}
+
+resource "synapse_schema_binding" "test" {
+  entity_id  = %q
+  schema_uri = %q
+}
+`, entityID, schemaURI)
+	}
+	var steps []resource.TestStep
+	for _, id := range malformedImportIDs {
+		steps = append(steps, resource.TestStep{
+			Config:        config("syn1", "test.bind-Thing-1.0.0"),
+			ResourceName:  "synapse_schema_binding.test",
+			ImportState:   true,
+			ImportStateId: id,
+			ExpectError:   regexp.MustCompile(`(?s)Invalid import ID.*is\s+not\s+a\s+Synapse\s+entity\s+ID`),
+		})
+	}
+	for _, id := range []string{"syn123#", "syn123?x", "syn1/../2", "123"} {
+		steps = append(steps, resource.TestStep{
+			Config:      config(id, "test.bind-Thing-1.0.0"),
+			ExpectError: regexp.MustCompile(`(?s)entity_id.*is\s+not\s+a\s+Synapse\s+entity\s+ID`),
+		})
+	}
+	for _, uri := range []string{"org-Name?-1.0.0", "test.bind-Thing?x", "test.bind-Thing/../x-1.0.0", "test.bind-Thing-1.0.0#"} {
+		steps = append(steps, resource.TestStep{
+			Config:      config("syn1", uri),
+			ExpectError: regexp.MustCompile(`(?s)schema_uri.*not\s+a\s+valid\s+schema\s+URI`),
+		})
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps:                    steps,
+	})
+	if reqs := fake.Requests("/repo/v1/entity/"); len(reqs) > 0 {
+		t.Errorf("malformed IDs reached Synapse: %v", reqs)
+	}
+}

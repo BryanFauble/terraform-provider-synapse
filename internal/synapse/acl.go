@@ -31,7 +31,7 @@ type EntityHeader struct {
 // by default until a local ACL is explicitly created.
 func (c *Client) HasLocalACL(ctx context.Context, entityID string) (bool, error) {
 	var h EntityHeader
-	if err := c.do(ctx, http.MethodGet, "/entity/"+entityID+"/benefactor", nil, &h); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/benefactor", asEntityID(entityID)), nil, &h); err != nil {
 		return false, err
 	}
 	return h.ID == entityID, nil
@@ -40,7 +40,7 @@ func (c *Client) HasLocalACL(ctx context.Context, entityID string) (bool, error)
 // GetACL retrieves the ACL for an entity.
 func (c *Client) GetACL(ctx context.Context, entityID string) (*ACL, error) {
 	var result ACL
-	if err := c.do(ctx, http.MethodGet, "/entity/"+entityID+"/acl", nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/acl", asEntityID(entityID)), nil, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -67,14 +67,14 @@ func (c *Client) UpsertACL(ctx context.Context, entityID string, acl *ACL) (*ACL
 		}
 		acl.Etag = current.Etag
 		var result ACL
-		if err := c.do(ctx, http.MethodPut, "/entity/"+entityID+"/acl", acl, &result); err != nil {
+		if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, &result); err != nil {
 			return nil, err
 		}
 		return &result, nil
 	}
 
 	var result ACL
-	if err := c.do(ctx, http.MethodPost, "/entity/"+entityID+"/acl", acl, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -84,7 +84,7 @@ func (c *Client) UpsertACL(ctx context.Context, entityID string, acl *ACL) (*ACL
 // For entities that must always have their own ACL (e.g. projects), the Synapse API
 // will return a 403.
 func (c *Client) DeleteACL(ctx context.Context, entityID string) error {
-	return c.do(ctx, http.MethodDelete, "/entity/"+entityID+"/acl", nil, nil)
+	return c.do(ctx, http.MethodDelete, reqPath("/entity/{id}/acl", asEntityID(entityID)), nil, nil)
 }
 
 // ResetACLToCurrentUser replaces the entity's ACL with a single entry granting
@@ -92,6 +92,9 @@ func (c *Client) DeleteACL(ctx context.Context, entityID string) error {
 // ACL resource — projects can't lose their ACL, so we reset it to a safe minimal
 // state instead, removing any team or other principal references.
 func (c *Client) ResetACLToCurrentUser(ctx context.Context, entityID string) error {
+	if err := ValidateEntityID(entityID); err != nil {
+		return err
+	}
 	profile, err := c.GetMyProfile(ctx)
 	if err != nil {
 		return err

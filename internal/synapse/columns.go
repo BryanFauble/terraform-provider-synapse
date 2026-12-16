@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -267,7 +269,10 @@ func (c *Client) GetDefaultViewColumns(ctx context.Context, viewTypeMask int64) 
 	var result struct {
 		List []ColumnModel `json:"list"`
 	}
-	path := fmt.Sprintf("/column/tableview/defaults?viewEntityType=entityview&viewTypeMask=%d", viewTypeMask)
+	path := reqPath("/column/tableview/defaults").withQuery(url.Values{
+		"viewEntityType": {"entityview"},
+		"viewTypeMask":   {strconv.FormatInt(viewTypeMask, 10)},
+	})
 	if err := c.do(ctx, http.MethodGet, path, nil, &result); err != nil {
 		return nil, err
 	}
@@ -298,7 +303,7 @@ func (c *Client) CreateColumnModels(ctx context.Context, columns []ColumnModel) 
 	var result struct {
 		List []ColumnModel `json:"list"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/column/batch", body, &result); err != nil {
+	if err := c.do(ctx, http.MethodPost, reqPath("/column/batch"), body, &result); err != nil {
 		return nil, err
 	}
 	if len(result.List) != len(columns) {
@@ -310,7 +315,7 @@ func (c *Client) CreateColumnModels(ctx context.Context, columns []ColumnModel) 
 // GetColumnModel returns one column model by ID.
 func (c *Client) GetColumnModel(ctx context.Context, id string) (ColumnModel, error) {
 	var result ColumnModel
-	if err := c.do(ctx, http.MethodGet, "/column/"+id, nil, &result); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/column/{id}", asNumericID("column model", id)), nil, &result); err != nil {
 		return nil, err
 	}
 	return result, nil

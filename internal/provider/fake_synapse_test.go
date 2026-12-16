@@ -43,6 +43,7 @@ type fakeSynapse struct {
 	entities map[string]map[string]interface{}
 	acls     map[string]*synapse.ACL
 	teams    map[string]map[string]interface{}
+	requests []string // "METHOD /path?query" of every request, in order
 
 	// Owned by fake_schema_test.go and fake_curation_test.go.
 	schema   *fakeSchemaState
@@ -89,6 +90,7 @@ func (f *fakeSynapse) authenticate(next http.Handler) http.Handler {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
 		next.ServeHTTP(w, r)
 	})
 }
@@ -213,6 +215,20 @@ func (f *fakeSynapse) deleteEntity(id string) {
 	if f.schema != nil {
 		f.schema.forgetEntity(id)
 	}
+}
+
+// Requests returns the requests the fake has received whose path starts
+// with prefix, such as "/repo/v1/entity/", as "METHOD /path?query".
+func (f *fakeSynapse) Requests(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.requests {
+		if _, p, _ := strings.Cut(r, " "); strings.HasPrefix(p, prefix) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Entity returns a copy of a stored entity, for test checks.

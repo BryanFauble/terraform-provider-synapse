@@ -100,7 +100,7 @@ func GrantsFor(entries []ResourceAccess, principals map[int64]bool) []Grant {
 // itself if it has a local ACL.
 func (c *Client) GetBenefactor(ctx context.Context, entityID string) (string, error) {
 	var h EntityHeader
-	if err := c.do(ctx, http.MethodGet, "/entity/"+entityID+"/benefactor", nil, &h); err != nil {
+	if err := c.do(ctx, http.MethodGet, reqPath("/entity/{id}/benefactor", asEntityID(entityID)), nil, &h); err != nil {
 		return "", err
 	}
 	return h.ID, nil
@@ -137,7 +137,7 @@ func (c *Client) SetEntityGrants(ctx context.Context, entityID string, grants []
 			return false, fmt.Errorf("reading inherited ACL of %s from %s: %w", entityID, benefactor, err)
 		}
 		acl := &ACL{ID: entityID, ResourceAccess: ApplyGrants(inherited.ResourceAccess, grants, remove)}
-		if err := c.do(ctx, http.MethodPost, "/entity/"+entityID+"/acl", acl, nil); err != nil {
+		if err := c.do(ctx, http.MethodPost, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, nil); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -148,7 +148,7 @@ func (c *Client) SetEntityGrants(ctx context.Context, entityID string, grants []
 		return false, err
 	}
 	acl.ResourceAccess = ApplyGrants(acl.ResourceAccess, grants, remove)
-	if err := c.do(ctx, http.MethodPut, "/entity/"+entityID+"/acl", acl, nil); err != nil {
+	if err := c.do(ctx, http.MethodPut, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, nil); err != nil {
 		return false, err
 	}
 	return false, nil
@@ -168,5 +168,5 @@ func (c *Client) RemoveEntityGrants(ctx context.Context, entityID string, princi
 		return c.DeleteACL(ctx, entityID)
 	}
 	acl.ResourceAccess = ApplyGrants(acl.ResourceAccess, nil, principals)
-	return c.do(ctx, http.MethodPut, "/entity/"+entityID+"/acl", acl, nil)
+	return c.do(ctx, http.MethodPut, reqPath("/entity/{id}/acl", asEntityID(entityID)), acl, nil)
 }
