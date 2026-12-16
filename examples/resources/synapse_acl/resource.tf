@@ -1,5 +1,8 @@
 # synapse_acl owns the WHOLE ACL of an entity: any principal not listed loses
 # access, including you. Use synapse_acl_grants to manage only some principals.
+#
+# Destroying it resets a project's ACL so that only you are an administrator,
+# and makes a folder inherit its parent's ACL again.
 data "synapse_user_profile" "me" {}
 
 resource "synapse_project" "study" {

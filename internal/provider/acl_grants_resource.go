@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/Sage-Bionetworks/terraform-provider-synapse/internal/synapse"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -56,8 +57,19 @@ func (r *ACLGrantsResource) Schema(ctx context.Context, req resource.SchemaReque
 			"`grant` blocks. Other entries, such as the creator's administrator access, are left alone, so you " +
 			"cannot lock yourself out.\n\n" +
 			"If the entity inherits its permissions, the inherited ACL is first copied down to the entity so nobody " +
-			"loses access. Destroying the resource then restores inheritance; otherwise it removes only its own " +
-			"principals.\n\n" +
+			"loses access.\n\n" +
+			"~> **The copy freezes the inherited entries.** From then on the entity has its own ACL, and later " +
+			"changes to the project's (or parent folder's) ACL no longer reach it: removing a user or team from " +
+			"the project, for example, does not remove them from the entity.\n\n" +
+			"Destroying the resource removes its own principals from the ACL. If the resource created the local " +
+			"ACL by copying it down, destroying it also deletes the local ACL to restore inheritance, but only if " +
+			"the entries for every other principal are still exactly what the entity would inherit, principal by " +
+			"principal and access type by access type; the resource's own principals then get whatever the " +
+			"inherited ACL gives them. If any other entry differs, for example because someone removed " +
+			"`AUTHENTICATED_USERS` from the copy by hand or the project's ACL changed since, restoring inheritance " +
+			"could widen access. The local ACL is then kept, without the resource's principals, and Terraform shows " +
+			"a warning saying why. If the resource did not create the local ACL, destroying it only removes its " +
+			"own principals.\n\n" +
 			"Use at most one `synapse_acl_grants` per entity, and do not combine it with `synapse_acl` on the same " +
 			"entity.",
 		Attributes: map[string]schema.Attribute{
@@ -242,10 +254,25 @@ func (r *ACLGrantsResource) Delete(ctx context.Context, req resource.DeleteReque
 	created, diags := getCreatedLocalACL(ctx, req.Private)
 	resp.Diagnostics.Append(diags...)
 
+	// When this resource created the local ACL, RemoveEntityGrants deletes it
+	// only if that would not change anyone else's access; otherwise it keeps
+	// it and says why.
 	entityID := data.EntityID.ValueString()
-	err := r.client.RemoveEntityGrants(ctx, entityID, principalSet(data.Grants), created)
-	if err != nil && !synapse.IsNotFound(err) {
-		resp.Diagnostics.AddError("Error removing grants on "+entityID, err.Error())
+	notRestored, err := r.client.RemoveEntityGrants(ctx, entityID, principalSet(data.Grants), created)
+	if err != nil {
+		if !synapse.IsNotFound(err) {
+			resp.Diagnostics.AddError("Error removing grants on "+entityID, err.Error())
+		}
+		return
+	}
+	if notRestored != "" {
+		resp.Diagnostics.AddWarning("Inheritance not restored on "+entityID,
+			fmt.Sprintf("This resource copied the inherited ACL down to %[1]s, so destroying it would normally "+
+				"delete that local ACL and let %[1]s inherit its permissions again. It removed its own principals "+
+				"but kept the local ACL, because %[2]s.\n\n"+
+				"Deleting the local ACL would have changed the access of principals this resource does not "+
+				"manage, possibly widening it. Review the ACL of %[1]s in Synapse, and delete its local ACL there "+
+				"if %[1]s should inherit again.", entityID, notRestored))
 	}
 }
 

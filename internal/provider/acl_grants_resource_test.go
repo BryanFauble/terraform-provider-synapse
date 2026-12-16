@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -307,4 +308,159 @@ resource "synapse_acl_grants" "g" {
 			},
 		},
 	})
+}
+
+// Destroying grants that copied a folder's ACL down deletes the folder's
+// local ACL only if its other entries still match the project's ACL, which
+// here also grants AUTHENTICATED_USERS READ.
+func TestACLGrantsResourceDestroyRestoresInheritanceOnlyIfUnchanged(t *testing.T) {
+	creator, _ := strconv.ParseInt(fakeUserID, 10, 64)
+	admin := synapse.ResourceAccess{PrincipalID: creator, AccessType: fakeAdminAccess}
+	allUsers := synapse.ResourceAccess{PrincipalID: synapse.WellKnownPrincipals["AUTHENTICATED_USERS"], AccessType: []string{"READ"}}
+
+	cases := []struct {
+		name string
+		// editCopy changes the folder's copy of the project's ACL by hand.
+		editCopy func(fake *fakeSynapse, folderID string)
+		// wantAfter is the folder's local ACL after the destroy; nil means it
+		// inherits again.
+		wantAfter []string
+	}{
+		{name: "unchanged", wantAfter: nil},
+		{
+			name: "changed by hand",
+			// An administrator removes AUTHENTICATED_USERS from the folder:
+			// inheriting would give every registered user READ again.
+			editCopy: func(fake *fakeSynapse, folderID string) {
+				var kept []synapse.ResourceAccess
+				for _, e := range fake.LocalACL(folderID).ResourceAccess {
+					if e.PrincipalID != allUsers.PrincipalID {
+						kept = append(kept, e)
+					}
+				}
+				fake.SetLocalACL(folderID, kept)
+			},
+			wantAfter: []string{coreTestAdmin},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake := newFakeSynapse(t)
+			var projectID, folderID string
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps: []resource.TestStep{
+					{
+						Config: testACLConfig(""),
+						Check: resource.ComposeAggregateTestCheckFunc(
+							coreTestCaptureID("synapse_project.p", &projectID),
+							coreTestCaptureID("synapse_folder.f", &folderID),
+							func(*terraform.State) error {
+								fake.SetLocalACL(projectID, []synapse.ResourceAccess{admin, allUsers})
+								return nil
+							},
+						),
+					},
+					{
+						Config: testACLConfig(testGrantsBlock("synapse_folder.f.id", testGrant("synapse_team.t.id", `["READ", "DOWNLOAD"]`))),
+						Check: resource.ComposeAggregateTestCheckFunc(
+							coreTestCheckLocalACL(fake, "synapse_folder.f", "synapse_team.t", []string{
+								coreTestAdmin, "AUTHENTICATED_USERS=READ", "team=DOWNLOAD,READ",
+							}),
+							func(*terraform.State) error {
+								if c.editCopy != nil {
+									c.editCopy(fake, folderID)
+								}
+								return nil
+							},
+						),
+					},
+					{
+						Config: testACLConfig(""),
+						Check: resource.ComposeAggregateTestCheckFunc(
+							coreTestCheckLocalACL(fake, "synapse_folder.f", "", c.wantAfter),
+							coreTestCheckLocalACL(fake, "synapse_project.p", "", []string{coreTestAdmin, "AUTHENTICATED_USERS=READ"}),
+						),
+					},
+				},
+			})
+		})
+	}
+}
+
+// The test framework does not show warnings, so this test runs the Terraform
+// CLI on the synapse_acl_grants example and reads its output.
+func TestACLGrantsResourceWarnsWhenInheritanceNotRestored(t *testing.T) {
+	fake := newFakeSynapse(t)
+	tf := newTerraformRunner(t, "examples/resources/synapse_acl_grants")
+	tf.write(filepath.Join(tf.dir, "provider.tf"), `
+terraform {
+  required_providers {
+    synapse = {
+      source = "Sage-Bionetworks/synapse"
+    }
+  }
+}
+
+provider "synapse" {}
+`)
+	const warning = "Inheritance not restored"
+	destroyGrants := func() string {
+		out := tf.run("destroy", "-input=false", "-auto-approve", "-target=synapse_acl_grants.raw_data")
+		// Undo the CLI's line wrapping and box drawing.
+		return strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ")
+	}
+
+	tf.run("init", "-input=false")
+	tf.run("apply", "-input=false", "-auto-approve")
+	project, folder := tf.id("synapse_project.study"), tf.id("synapse_folder.raw_data")
+	if fake.LocalACL(folder) == nil {
+		t.Fatal("the example did not give the folder a local ACL")
+	}
+	tf.expectNoChanges()
+
+	// Nothing changed by hand: inheritance is restored without a warning.
+	if out := destroyGrants(); strings.Contains(out, warning) {
+		t.Errorf("warned although the folder's ACL was unchanged:\n%s", out)
+	}
+	if acl := fake.LocalACL(folder); acl != nil {
+		t.Errorf("folder still has a local ACL %+v, want it to inherit", acl.ResourceAccess)
+	}
+
+	// The project is shared with every registered user, and an
+	// administrator removes them from the folder's copy.
+	creator, _ := strconv.ParseInt(fakeUserID, 10, 64)
+	allUsers := synapse.WellKnownPrincipals["AUTHENTICATED_USERS"]
+	admin := synapse.ResourceAccess{PrincipalID: creator, AccessType: fakeAdminAccess}
+	fake.SetLocalACL(project, []synapse.ResourceAccess{admin, {PrincipalID: allUsers, AccessType: []string{"READ"}}})
+	tf.run("apply", "-input=false", "-auto-approve")
+	var copied []synapse.ResourceAccess
+	for _, e := range fake.LocalACL(folder).ResourceAccess {
+		if e.PrincipalID != allUsers {
+			copied = append(copied, e)
+		}
+	}
+	fake.SetLocalACL(folder, copied)
+
+	out := destroyGrants()
+	var missing []string
+	for _, want := range []string{
+		"Warning: " + warning + " on " + folder,
+		"AUTHENTICATED_USERS (273948) has no access locally but READ when inherited",
+		"ACL of " + project,
+	} {
+		if !strings.Contains(out, want) {
+			missing = append(missing, want)
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("destroy output does not contain %q:\n%s", missing, out)
+	}
+	acl := fake.LocalACL(folder)
+	if acl == nil {
+		t.Fatal("the folder inherits again, which gives every registered user READ")
+	}
+	if got := coreTestSummary(acl.ResourceAccess, coreTestNames()); strings.Join(got, " ") != coreTestAdmin {
+		t.Errorf("folder ACL = %v, want only the creator", got)
+	}
 }

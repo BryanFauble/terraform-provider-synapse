@@ -132,8 +132,8 @@ module "raw_data_annotation" {
 
 ### Permissions: `synapse_acl` or `synapse_acl_grants`
 
-- `synapse_acl` owns the entire ACL. Every principal that should have access must be listed, including yourself: include `data.synapse_user_profile.me.id` with full permissions or you lock yourself out. Destroying it restores inheritance on a folder, and resets a project's ACL to just you.
-- `synapse_acl_grants` manages only the principals in its `grant` blocks; other entries, such as the creator's administrator access, are left alone. If the entity was inheriting its permissions, the inherited ACL is copied down first so nobody loses access, and destroying the resource restores inheritance. Otherwise destroying it removes only its own principals. These are synapseformation's `acl` semantics.
+- `synapse_acl` owns the entire ACL. Every principal that should have access must be listed, including yourself: include `data.synapse_user_profile.me.id` with full permissions or you lock yourself out. Destroying it restores inheritance on a folder, and resets a project's ACL to just you, also for an imported ACL; protect imported ACLs with `lifecycle { prevent_destroy = true }`.
+- `synapse_acl_grants` manages only the principals in its `grant` blocks; other entries, such as the creator's administrator access, are left alone. If the entity was inheriting its permissions, the inherited ACL is copied down first so nobody loses access; from then on, changes to the parent's ACL no longer reach the entity. Destroying the resource restores inheritance only if the entity's other entries still match the ACL it would inherit; otherwise it keeps the local ACL, without its own principals, and warns. If the entity already had its own ACL, destroying the resource removes only its own principals. These are synapseformation's `acl` semantics.
 
 Use one or the other on an entity, and at most one `synapse_acl_grants` per entity. Principals are numeric user or team IDs, or `PUBLIC` and `AUTHENTICATED_USERS`.
 

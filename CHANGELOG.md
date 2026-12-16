@@ -2,7 +2,7 @@
 
 FEATURES:
 
-* **New resource:** `synapse_acl_grants` grants permissions to specific principals on a project or folder without taking over the rest of its ACL. An inheriting entity's ACL is copied down first, and destroying the resource restores inheritance (synapseformation's `acl` semantics). Principals can be numeric IDs, `PUBLIC` or `AUTHENTICATED_USERS`.
+* **New resource:** `synapse_acl_grants` grants permissions to specific principals on a project or folder without taking over the rest of its ACL. An inheriting entity's ACL is copied down first, and destroying the resource restores inheritance (synapseformation's `acl` semantics) if the entity's other entries still match the ACL it would inherit; otherwise the local ACL is kept, without the resource's principals, and a warning says why. Principals can be numeric IDs, `PUBLIC` or `AUTHENTICATED_USERS`.
 * **New resource:** `synapse_schema_organization` manages a JSON schema organization and grants on its ACL.
 * **New resource:** `synapse_json_schema` registers a version of a JSON schema. Changing the body without bumping the version is rejected at plan time.
 * **New resource:** `synapse_schema_binding` binds a JSON schema to a project, folder or record set.
@@ -21,3 +21,4 @@ BUG FIXES:
 * `synapse_team`: updating a team sent `PUT /team/{id}`, which Synapse does not support; it now sends `PUT /team`.
 * `synapse_folder`: changing `parent_id` destroyed and recreated the folder, deleting everything in it. The folder is now moved in place.
 * `synapse_folder`: an update sent only the fields the provider manages, clearing the rest of the entity (such as its description). Updates now read the folder first and change only the managed fields.
+* `synapse_acl`: destroying it took any 403 from deleting the ACL to mean the entity was a project and reset the ACL to only the caller, even on a folder. Projects are now recognised by their type, and a folder whose ACL cannot be deleted fails the destroy with its ACL unchanged.

@@ -44,6 +44,12 @@ type fakeSynapse struct {
 	acls     map[string]*synapse.ACL
 	teams    map[string]map[string]interface{}
 
+	// requests logs "METHOD /path" of every authenticated request.
+	requests []string
+	// forbidACLDelete makes DELETE /entity/{id}/acl answer 403 for these
+	// entities, as Synapse does when the caller may not change permissions.
+	forbidACLDelete map[string]bool
+
 	// Owned by fake_schema_test.go and fake_curation_test.go.
 	schema   *fakeSchemaState
 	curation *fakeCurationState
@@ -59,6 +65,8 @@ func newFakeSynapse(t *testing.T) *fakeSynapse {
 		entities: map[string]map[string]interface{}{},
 		acls:     map[string]*synapse.ACL{},
 		teams:    map[string]map[string]interface{}{},
+
+		forbidACLDelete: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	f.registerCore(mux)
@@ -89,6 +97,7 @@ func (f *fakeSynapse) authenticate(next http.Handler) http.Handler {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -249,6 +258,28 @@ func (f *fakeSynapse) SetLocalACL(id string, entries []synapse.ResourceAccess) {
 		return
 	}
 	f.acls[id] = &synapse.ACL{ID: id, Etag: f.newEtag(), ResourceAccess: entries}
+}
+
+// ForbidACLDelete makes deleting the entity's local ACL fail with a 403, or
+// with false lets it succeed again.
+func (f *fakeSynapse) ForbidACLDelete(id string, forbid bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forbidACLDelete[id] = forbid
+}
+
+// Requests returns the logged requests ("METHOD /repo/v1/...") made so far
+// with the given method and path.
+func (f *fakeSynapse) Requests(method, path string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.requests {
+		if r == method+" "+path {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // EntitiesOfType returns the IDs of stored entities of a concrete type.
@@ -433,6 +464,10 @@ func (f *fakeSynapse) registerCore(mux *http.ServeMux) {
 		}
 		if fieldString(e, "concreteType") == synapse.ProjectConcreteType {
 			writeFakeError(w, http.StatusForbidden, "cannot delete the ACL of a project")
+			return
+		}
+		if f.forbidACLDelete[id] {
+			writeFakeError(w, http.StatusForbidden, "you lack CHANGE_PERMISSIONS on "+id)
 			return
 		}
 		if _, ok := f.acls[id]; !ok {
