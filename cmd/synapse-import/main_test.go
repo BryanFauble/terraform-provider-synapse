@@ -209,7 +209,7 @@ func hostileData(s string) *importData {
 		project:   &synapse.Project{ID: s, Name: s, Description: s},
 		me:        &synapse.UserProfile{OwnerID: "1"},
 		folders: []fetchedFolder{
-			{parentID: s, folder: &synapse.Folder{ID: "f" + s, Name: s, ParentID: s}},
+			{parentID: s, folder: &synapse.Folder{ID: "f" + s, Name: s, Description: s, ParentID: s}},
 		},
 		acls: []fetchedACL{
 			{entityID: "f" + s, acl: &synapse.ACL{ResourceAccess: []synapse.ResourceAccess{
@@ -352,6 +352,36 @@ func sampleData() *importData {
 		teams: map[string]*synapse.Team{
 			"3400": {ID: "3400", Name: "Data Curators", Description: "Curates the data"},
 		},
+	}
+}
+
+// TestRenderKeepsFolderDescriptionAndPublicTeams checks the attributes whose
+// absence would change Synapse on the first apply: a missing description is
+// cleared, and a missing can_public_join defaults to false.
+func TestRenderKeepsFolderDescriptionAndPublicTeams(t *testing.T) {
+	data := sampleData()
+	data.folders[0].folder.Description = "Files as uploaded"
+	data.teams["3400"].CanPublicJoin = true
+	data.teams["3500"] = &synapse.Team{ID: "3500", Name: "Private Team"}
+	data.acls[1].acl.ResourceAccess = append(data.acls[1].acl.ResourceAccess, synapse.ResourceAccess{PrincipalID: 3500, AccessType: []string{"READ"}})
+
+	body := parseOutput(t, renderBytes(t, data))
+	res := resources(body)
+	if got := literal(t, res["synapse_folder.raw_data"], "description"); got != "Files as uploaded" {
+		t.Errorf("folder description = %q", got)
+	}
+	if _, ok := res["synapse_folder.raw_data_2"].Body.Attributes["description"]; ok {
+		t.Error("a folder without a description got one")
+	}
+	public, ok := res["synapse_team.data_curators"].Body.Attributes["can_public_join"]
+	if !ok {
+		t.Fatal("the public team has no can_public_join")
+	}
+	if v, diags := public.Expr.Value(nil); diags.HasErrors() || v.True() != true {
+		t.Errorf("can_public_join = %#v (%v), want true", v, diags)
+	}
+	if _, ok := res["synapse_team.private_team"].Body.Attributes["can_public_join"]; ok {
+		t.Error("a private team got can_public_join")
 	}
 }
 

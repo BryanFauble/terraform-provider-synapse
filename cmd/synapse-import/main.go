@@ -251,6 +251,11 @@ func render(w io.Writer, data *importData, generated time.Time) error {
 				if t.Description != "" {
 					b.SetAttributeValue("description", cty.StringVal(t.Description))
 				}
+				// can_public_join defaults to false: leaving it out would make
+				// a public team private on the first apply.
+				if t.CanPublicJoin {
+					b.SetAttributeValue("can_public_join", cty.True)
+				}
 			})
 		}
 	}
@@ -282,6 +287,10 @@ func render(w io.Writer, data *importData, generated time.Time) error {
 			name := folderNames.unique(tfName(f.folder.Name))
 			importedResource(body, "synapse_folder", name, f.folder.ID, func(b *hclwrite.Body) {
 				b.SetAttributeValue("name", cty.StringVal(f.folder.Name))
+				// Leaving the description out would clear it on the first apply.
+				if f.folder.Description != "" {
+					b.SetAttributeValue("description", cty.StringVal(f.folder.Description))
+				}
 				b.SetAttributeTraversal("parent_id", parent.attr("id"))
 			})
 			entities[f.folder.ID] = address{"synapse_folder", name}
